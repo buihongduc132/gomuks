@@ -18,19 +18,17 @@ package messages
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"os"
 	"runtime"
 	"sync"
 
-	"github.com/disintegration/imaging"
 	"github.com/gdamore/tcell/v2"
 	"go.mau.fi/mauview"
 	_ "go.mau.fi/webp"
@@ -43,7 +41,6 @@ import (
 	"go.mau.fi/gomuks/pkg/rpc/store"
 	"go.mau.fi/gomuks/tui/config"
 	"go.mau.fi/gomuks/tui/debug"
-	"go.mau.fi/gomuks/tui/lib/ansimage"
 	"go.mau.fi/gomuks/tui/lib/termimg"
 	"go.mau.fi/gomuks/tui/messages/tstring"
 )
@@ -76,16 +73,19 @@ type FileMessage struct {
 
 	eventID id.EventID
 
-	imageData   []byte
-	imageErr    error
-	buffer      []tstring.TString
-	cachedWidth int
-	cachedProto termimg.Protocol
-	cachedOSC   []byte
-	cachedKitty []byte
-	imageID     uint32
-	renderCache map[int][]tstring.TString
-	textHeight  int
+	imageData        []byte
+	imageErr         error
+	imgConfig        image.Config
+	hasImgConfig     bool
+	buffer           []tstring.TString
+	cachedWidth      int
+	cachedProto      termimg.Protocol
+	cachedOSC        []byte
+	cachedKitty      []byte
+	imageID          uint32
+	renderCache      map[int][]tstring.TString
+	renderCacheOrder []int
+	textHeight       int
 
 	mask        *termimg.ImageMask
 	lastDrawnX  int
@@ -98,10 +98,11 @@ type FileMessage struct {
 	room   *store.RoomStore
 	uiMsg  *UIMessage
 
-	downloading        bool
-	downloadDone       chan struct{}
-	pendingCallbacks   []func()
-	callbackRunnerGID  int64
+	downloading       bool
+	downloadDone      chan struct{}
+	downloadCancel    context.CancelFunc
+	pendingCallbacks  []func()
+	callbackRunnerGID int64
 
 	downloadFn         func(uri id.ContentURI, encrypted bool) ([]byte, error)
 	ActiveRoomChecker  func() bool
@@ -187,6 +188,12 @@ func (msg *FileMessage) Clone() MessageRenderer {
 		copy(oscCopy, msg.cachedOSC)
 	}
 
+	var kittyCopy []byte
+	if msg.cachedKitty != nil {
+		kittyCopy = make([]byte, len(msg.cachedKitty))
+		copy(kittyCopy, msg.cachedKitty)
+	}
+
 	var cacheCopy map[int][]tstring.TString
 	if msg.renderCache != nil {
 		cacheCopy = make(map[int][]tstring.TString, len(msg.renderCache))
@@ -199,6 +206,18 @@ func (msg *FileMessage) Clone() MessageRenderer {
 		}
 	}
 
+	var orderCopy []int
+	if msg.renderCacheOrder != nil {
+		orderCopy = make([]int, len(msg.renderCacheOrder))
+		copy(orderCopy, msg.renderCacheOrder)
+	}
+
+	var maskCopy *termimg.ImageMask
+	if msg.mask != nil {
+		mc := *msg.mask
+		maskCopy = &mc
+	}
+
 	return &FileMessage{
 		Type:               msg.Type,
 		Body:               msg.Body,
@@ -209,12 +228,23 @@ func (msg *FileMessage) Clone() MessageRenderer {
 		eventID:            msg.eventID,
 		imageData:          data,
 		imageErr:           msg.imageErr,
+		imgConfig:          msg.imgConfig,
+		hasImgConfig:       msg.hasImgConfig,
 		buffer:             bufCopy,
 		cachedWidth:        msg.cachedWidth,
 		cachedProto:        msg.cachedProto,
 		cachedOSC:          oscCopy,
+		cachedKitty:        kittyCopy,
+		imageID:            msg.imageID,
 		renderCache:        cacheCopy,
+		renderCacheOrder:   orderCopy,
 		textHeight:         msg.textHeight,
+		mask:               maskCopy,
+		lastDrawnX:         msg.lastDrawnX,
+		lastDrawnY:         msg.lastDrawnY,
+		lastDrawnW:         msg.lastDrawnW,
+		lastDrawnH:         msg.lastDrawnH,
+		lastEmitted:        msg.lastEmitted,
 		matrix:             msg.matrix,
 		room:               msg.room,
 		uiMsg:              nil, // Linked by UIMessage.Clone() to avoid stale aliasing
@@ -256,19 +286,33 @@ func (msg *FileMessage) String() string {
 	return fmt.Sprintf(`&messages.FileMessage{Body="%s", URL="%s", Encrypted=%t, HasData=%t}`, msg.Body, msg.URL, msg.IsEncrypted, len(msg.imageData) > 0)
 }
 
-func (msg *FileMessage) download(uri id.ContentURI, encrypted bool) ([]byte, error) {
+func (msg *FileMessage) downloadWithContext(ctx context.Context, uri id.ContentURI, encrypted bool) ([]byte, error) {
 	msg.mu.RLock()
 	dlFn := msg.downloadFn
 	matrixClient := msg.matrix
 	msg.mu.RUnlock()
 
 	if dlFn != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return dlFn(uri, encrypted)
 	}
 	if matrixClient == nil {
 		return nil, errors.New("gomuks client not initialized")
 	}
-	return matrixClient.Download(uri, encrypted)
+	return matrixClient.DownloadContext(ctx, uri, encrypted)
+}
+
+// CancelDownload cancels any in-flight preview download.
+func (msg *FileMessage) CancelDownload() {
+	msg.mu.Lock()
+	cancel := msg.downloadCancel
+	msg.downloadCancel = nil
+	msg.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (msg *FileMessage) isRoomActive() bool {
@@ -365,6 +409,8 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 	msg.downloading = true
 	doneCh := make(chan struct{})
 	msg.downloadDone = doneCh
+	dlCtx, dlCancel := context.WithCancel(context.Background())
+	msg.downloadCancel = dlCancel
 	for _, fn := range onDone {
 		if fn != nil {
 			msg.pendingCallbacks = append(msg.pendingCallbacks, fn)
@@ -372,7 +418,8 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 	}
 	msg.mu.Unlock()
 
-	go func(myDone chan struct{}) {
+	go func(myDone chan struct{}, ctx context.Context, cancel context.CancelFunc) {
+		defer cancel()
 		var closeOnce sync.Once
 		closeDone := func() {
 			closeOnce.Do(func() {
@@ -385,6 +432,7 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 			msg.mu.Lock()
 			if msg.downloading || msg.callbackRunnerGID != 0 || msg.downloadDone == myDone {
 				msg.downloading = false
+				msg.downloadCancel = nil
 				msg.callbackRunnerGID = 0
 				if msg.downloadDone == myDone {
 					msg.downloadDone = nil
@@ -404,30 +452,38 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 		}()
 
 		var data []byte
+		var cfg image.Config
+		var hasCfg bool
 		var err error
 
 		// 1. Try thumbnail first if available
 		if !msg.ThumbnailURL.IsEmpty() {
-			data, err = msg.download(msg.ThumbnailURL, msg.ThumbnailEncrypted)
+			data, err = msg.downloadWithContext(ctx, msg.ThumbnailURL, msg.ThumbnailEncrypted)
 			if err == nil && len(data) > 0 {
-				_, valErr := termimg.ValidateImageSafety(bytes.NewReader(data))
+				var valErr error
+				cfg, valErr = termimg.ValidateImageSafety(bytes.NewReader(data))
 				if valErr != nil {
 					debug.Print("Thumbnail failed safety validation:", valErr)
 					data = nil
 					err = valErr
+				} else {
+					hasCfg = true
 				}
 			}
 		}
 
 		// 2. If thumbnail unavailable or failed, fallback to full media ONLY for event.MsgImage
-		if len(data) == 0 && msg.Type == event.MsgImage && !msg.URL.IsEmpty() {
-			data, err = msg.download(msg.URL, msg.IsEncrypted)
+		if len(data) == 0 && msg.Type == event.MsgImage && !msg.URL.IsEmpty() && ctx.Err() == nil {
+			data, err = msg.downloadWithContext(ctx, msg.URL, msg.IsEncrypted)
 			if err == nil && len(data) > 0 {
-				_, valErr := termimg.ValidateImageSafety(bytes.NewReader(data))
+				var valErr error
+				cfg, valErr = termimg.ValidateImageSafety(bytes.NewReader(data))
 				if valErr != nil {
 					debug.Print("Full media failed safety validation:", valErr)
 					data = nil
 					err = valErr
+				} else {
+					hasCfg = true
 				}
 			}
 		}
@@ -438,18 +494,16 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 			debug.Print("Failed to download media preview:", err)
 			msg.imageErr = err
 			msg.imageData = nil
+			msg.imgConfig = image.Config{}
+			msg.hasImgConfig = false
 		} else if len(data) > 0 {
 			msg.imageData = data
 			msg.imageErr = nil
+			msg.imgConfig = cfg
+			msg.hasImgConfig = hasCfg
 		}
-		msg.cachedWidth = 0
-		msg.cachedProto = ""
-		msg.cachedOSC = nil
-		msg.cachedKitty = nil
-		msg.imageID = 0
-		msg.renderCache = nil
-		msg.buffer = nil
-		msg.lastEmitted = false
+		delID := msg.resetImageCacheLocked()
+		msg.downloadCancel = nil
 		if msg.uiMsg != nil {
 			msg.uiMsg.InvalidateBuffer()
 		}
@@ -457,6 +511,10 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 		// Mark downloading as complete so IsDownloading() returns false
 		msg.downloading = false
 		msg.mu.Unlock()
+
+		if delID != 0 {
+			emitKittyDelete(delID)
+		}
 
 		// 4. Trigger redraw if active BEFORE notifying callbacks and BEFORE closing downloadDone
 		if msg.isRoomActive() {
@@ -487,7 +545,7 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 
 			msg.notifyCallbacks(cbs)
 		}
-	}(doneCh)
+	}(doneCh, dlCtx, dlCancel)
 }
 
 // WaitDownload blocks until any active background download finishes.
@@ -523,30 +581,36 @@ func (msg *FileMessage) ImageData() []byte {
 
 // SetImageData sets the image data under write lock.
 func (msg *FileMessage) SetImageData(data []byte) {
+	var cfg image.Config
 	var valErr error
+	var hasCfg bool
 	if len(data) > 0 {
-		_, valErr = termimg.ValidateImageSafety(bytes.NewReader(data))
+		cfg, valErr = termimg.ValidateImageSafety(bytes.NewReader(data))
+		if valErr == nil {
+			hasCfg = true
+		}
 	}
 
 	msg.mu.Lock()
-	defer msg.mu.Unlock()
 	if valErr != nil {
 		msg.imageData = nil
 		msg.imageErr = valErr
+		msg.imgConfig = image.Config{}
+		msg.hasImgConfig = false
 	} else {
 		msg.imageData = data
 		msg.imageErr = nil
+		msg.imgConfig = cfg
+		msg.hasImgConfig = hasCfg
 	}
-	msg.cachedWidth = 0
-	msg.cachedProto = ""
-	msg.cachedOSC = nil
-	msg.cachedKitty = nil
-	msg.imageID = 0
-	msg.renderCache = nil
-	msg.buffer = nil
-	msg.lastEmitted = false
+	delID := msg.resetImageCacheLocked()
 	if msg.uiMsg != nil {
 		msg.uiMsg.InvalidateBuffer()
+	}
+	msg.mu.Unlock()
+
+	if delID != 0 {
+		emitKittyDelete(delID)
 	}
 }
 
@@ -591,6 +655,8 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 	msg.mu.RLock()
 	dataLen := len(msg.imageData)
 	imgErr := msg.imageErr
+	cfg := msg.imgConfig
+	hasCfg := msg.hasImgConfig
 	var dataCopy []byte
 	if dataLen > 0 {
 		dataCopy = make([]byte, dataLen)
@@ -614,72 +680,43 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 	}
 
 	// Always calculate text buffer (for caption/filename)
-	url := msgURL.String()
-	if msgMatrix != nil {
-		url = msgMatrix.GetDownloadURL(msgURL, msgIsEncrypted, true)
-	}
-	var urlTString tstring.TString
-	if prefs.EnableInlineURLs() {
-		urlTString = tstring.NewStyleTString("Download media", tcell.StyleDefault.Url(url).UrlId(msgEventID.String()))
-	} else {
-		urlTString = tstring.NewTString(url)
-	}
-	text := tstring.NewTString(msgBody).
-		Append(": ").
-		AppendTString(urlTString)
-	if imgErr != nil {
-		text = text.AppendColor(fmt.Sprintf(" (%v)", imgErr), tcell.ColorRed)
-	}
-	textBuf := calculateBufferWithText(prefs, text, width, uiMsg)
+	textBuf := buildMediaTextBuffer(prefs, msgBody, msgURL, msgIsEncrypted, msgMatrix, msgEventID, imgErr, width, uiMsg)
 
 	// Fallback to text link if disabled, bare mode, or no image data
 	if prefs.BareMessageView || prefs.DisableImages || dataLen == 0 || effectiveProto == termimg.ProtocolDisabled {
 		msg.mu.Lock()
-		msg.buffer = textBuf
-		msg.cachedWidth = width
-		msg.cachedProto = effectiveProto
-		msg.cachedOSC = nil
-		msg.cachedKitty = nil
-		msg.imageID = 0
+		delID := msg.applyBufferResultLocked(textBuf, width, effectiveProto, nil, nil, 0)
 		msg.textHeight = len(textBuf)
-		msg.lastEmitted = false
 		msg.mu.Unlock()
+		if delID != 0 {
+			emitKittyDelete(delID)
+		}
 		return
 	}
 
 	// Pre-validate safety (rejecting bombs > 16MP) and extract dimensions
-	cfg, err := termimg.ValidateImageSafety(bytes.NewReader(dataCopy))
+	var err error
+	if !hasCfg {
+		cfg, err = termimg.ValidateImageSafety(bytes.NewReader(dataCopy))
+		if err == nil {
+			msg.mu.Lock()
+			msg.imgConfig = cfg
+			msg.hasImgConfig = true
+			msg.mu.Unlock()
+		}
+	}
 	if err != nil {
 		debug.Print("Image failed safety validation:", err)
+		buf := buildMediaTextBuffer(prefs, msgBody, msgURL, msgIsEncrypted, msgMatrix, msgEventID, err, width, uiMsg)
 		msg.mu.Lock()
 		msg.imageErr = err
-		msg.cachedProto = effectiveProto
-		msg.cachedOSC = nil
-		msg.cachedKitty = nil
-		msg.imageID = 0
-		msg.lastEmitted = false
+		msg.imgConfig = image.Config{}
+		msg.hasImgConfig = false
+		delID := msg.applyBufferResultLocked(buf, width, effectiveProto, nil, nil, 0)
 		msg.mu.Unlock()
-
-		url := msgURL.String()
-		if msgMatrix != nil {
-			url = msgMatrix.GetDownloadURL(msgURL, msgIsEncrypted, true)
+		if delID != 0 {
+			emitKittyDelete(delID)
 		}
-		var urlTString tstring.TString
-		if prefs.EnableInlineURLs() {
-			urlTString = tstring.NewStyleTString("Download media", tcell.StyleDefault.Url(url).UrlId(msgEventID.String()))
-		} else {
-			urlTString = tstring.NewTString(url)
-		}
-		text := tstring.NewTString(msgBody).
-			Append(": ").
-			AppendTString(urlTString).
-			AppendColor(fmt.Sprintf(" (%v)", err), tcell.ColorRed)
-		buf := calculateBufferWithText(prefs, text, width, uiMsg)
-
-		msg.mu.Lock()
-		msg.buffer = buf
-		msg.cachedWidth = width
-		msg.mu.Unlock()
 		return
 	}
 
@@ -703,36 +740,31 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 	switch effectiveProto {
 	case termimg.ProtocolKitty:
 		// Tier 1: WezTerm & Kitty via Kitty Graphics Protocol with Unicode Placeholders
-		img, dErr := imaging.Decode(bytes.NewReader(dataCopy), imaging.AutoOrientation(true))
+		placeholder, kittySeq, id, dErr := buildKittyImagePayload(dataCopy, bbox.Cols, bbox.Rows)
 		if dErr != nil {
-			var stdErr error
-			img, _, stdErr = image.Decode(bytes.NewReader(dataCopy))
-			if stdErr != nil {
-				debug.Print("Failed to decode image for Kitty protocol:", dErr)
-				msg.mu.Lock()
-				msg.imageErr = dErr
-				msg.buffer = []tstring.TString{tstring.NewColorTString("Failed to decode image", tcell.ColorRed)}
-				msg.cachedWidth = width
-				msg.cachedProto = effectiveProto
-				msg.cachedOSC = nil
-				msg.cachedKitty = nil
-				msg.imageID = 0
-				msg.lastEmitted = false
-				msg.mu.Unlock()
-				return
+			debug.Print("Failed to decode image for Kitty protocol:", dErr)
+			msg.mu.Lock()
+			delID := msg.takePendingKittyDeleteLocked()
+			msg.imageErr = dErr
+			msg.buffer = []tstring.TString{tstring.NewColorTString("Failed to decode image", tcell.ColorRed)}
+			msg.cachedWidth = width
+			msg.cachedProto = effectiveProto
+			msg.cachedOSC = nil
+			msg.cachedKitty = nil
+			msg.imageID = 0
+			msg.lastEmitted = false
+			msg.mu.Unlock()
+			if delID != 0 {
+				emitKittyDelete(delID)
 			}
+			return
 		}
 
-		targetPxW := bbox.Cols * 10
-		targetPxH := bbox.Rows * 20
-		resized := imaging.Fit(img, targetPxW, targetPxH, imaging.Lanczos)
-
-		id := termimg.NextKittyImageID()
-		isTmux := termimg.DetectTerminal().IsTmux
-		kittySeq := termimg.FormatKittyTransmit(resized, id, isTmux)
-		placeholder := termimg.CreateKittyPlaceholderBuffer(bbox.Cols, bbox.Rows, id)
-
 		msg.mu.Lock()
+		var delID uint32
+		if msg.lastEmitted && msg.imageID != 0 && msg.imageID != id {
+			delID = msg.imageID
+		}
 		msg.buffer = placeholder
 		msg.cachedKitty = kittySeq
 		msg.imageID = id
@@ -741,6 +773,9 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 		msg.cachedOSC = nil
 		msg.lastEmitted = false
 		msg.mu.Unlock()
+		if delID != 0 {
+			emitKittyDelete(delID)
+		}
 
 	case termimg.ProtocolITerm2:
 		// Tier 2: iTerm2 via OSC 1337
@@ -752,30 +787,11 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 		oscBytes := termimg.FormatOSC1337(downscaled, bbox.Cols, bbox.Rows, isTmux)
 		placeholder := termimg.CreatePlaceholderBuffer(bbox.Cols, bbox.Rows)
 
-		// Pre-populate renderCache with half-blocks for viewport clipping fallback
 		msg.mu.Lock()
-		if msg.renderCache == nil {
-			msg.renderCache = make(map[int][]tstring.TString)
+		var delID uint32
+		if msg.lastEmitted && msg.imageID != 0 {
+			delID = msg.imageID
 		}
-		cachedHalfblocks, hasHalfblocks := msg.renderCache[bbox.Cols]
-		msg.mu.Unlock()
-
-		if !hasHalfblocks || len(cachedHalfblocks) != bbox.Rows {
-			pixelHeight := bbox.Rows * 2
-			pixelWidth := bbox.Cols
-			ansFile, aErr := ansimage.NewScaledFromReader(bytes.NewReader(dataCopy), pixelHeight, pixelWidth, color.Transparent)
-			if aErr == nil {
-				rendered := ansFile.Render()
-				msg.mu.Lock()
-				if msg.renderCache == nil {
-					msg.renderCache = make(map[int][]tstring.TString)
-				}
-				msg.renderCache[bbox.Cols] = rendered
-				msg.mu.Unlock()
-			}
-		}
-
-		msg.mu.Lock()
 		msg.textHeight = len(textBuf)
 		msg.buffer = append(textBuf, placeholder...)
 		msg.cachedOSC = oscBytes
@@ -785,15 +801,20 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 		msg.cachedProto = effectiveProto
 		msg.lastEmitted = false
 		msg.mu.Unlock()
+		if delID != 0 {
+			emitKittyDelete(delID)
+		}
 
 	default:
 		// Tier 3: Universal TrueColor Half-Blocks
 		msg.mu.Lock()
-		if msg.renderCache == nil {
-			msg.renderCache = make(map[int][]tstring.TString)
-		}
 		cachedBuf, found := msg.renderCache[bbox.Cols]
 		if found && len(cachedBuf) == bbox.Rows {
+			msg.touchRenderCacheLocked(bbox.Cols)
+			var delID uint32
+			if msg.lastEmitted && msg.imageID != 0 {
+				delID = msg.imageID
+			}
 			msg.textHeight = len(textBuf)
 			msg.buffer = append(textBuf, cachedBuf...)
 			msg.cachedWidth = width
@@ -803,16 +824,21 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 			msg.imageID = 0
 			msg.lastEmitted = false
 			msg.mu.Unlock()
+			if delID != 0 {
+				emitKittyDelete(delID)
+			}
 			return
 		}
 		msg.mu.Unlock()
 
-		pixelHeight := bbox.Rows * 2
-		pixelWidth := bbox.Cols
-		ansFile, aErr := ansimage.NewScaledFromReader(bytes.NewReader(dataCopy), pixelHeight, pixelWidth, color.Transparent)
+		rendered, aErr := renderHalfBlocks(dataCopy, bbox.Cols, bbox.Rows)
 		if aErr != nil {
 			debug.Print("Failed to render ansimage:", aErr)
 			msg.mu.Lock()
+			var delID uint32
+			if msg.lastEmitted && msg.imageID != 0 {
+				delID = msg.imageID
+			}
 			msg.imageErr = aErr
 			msg.textHeight = len(textBuf)
 			msg.buffer = append(textBuf, tstring.NewColorTString("Failed to display image", tcell.ColorRed))
@@ -823,15 +849,18 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 			msg.imageID = 0
 			msg.lastEmitted = false
 			msg.mu.Unlock()
+			if delID != 0 {
+				emitKittyDelete(delID)
+			}
 			return
 		}
 
-		rendered := ansFile.Render()
 		msg.mu.Lock()
-		if msg.renderCache == nil {
-			msg.renderCache = make(map[int][]tstring.TString)
+		var delID uint32
+		if msg.lastEmitted && msg.imageID != 0 {
+			delID = msg.imageID
 		}
-		msg.renderCache[bbox.Cols] = rendered
+		msg.putRenderCacheLocked(bbox.Cols, rendered)
 		msg.textHeight = len(textBuf)
 		msg.buffer = append(textBuf, rendered...)
 		msg.cachedWidth = width
@@ -841,6 +870,9 @@ func (msg *FileMessage) CalculateBuffer(prefs config.UserPreferences, width int,
 		msg.imageID = 0
 		msg.lastEmitted = false
 		msg.mu.Unlock()
+		if delID != 0 {
+			emitKittyDelete(delID)
+		}
 	}
 }
 
@@ -851,23 +883,29 @@ func (msg *FileMessage) Height() int {
 }
 
 func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
-	msg.mu.Lock()
-	defer msg.mu.Unlock()
+	rootScreen, screenX, screenY := termimg.GetRootScreenAndOffset(screen)
 
+	msg.mu.Lock()
 	if len(msg.buffer) == 0 {
+		msg.mu.Unlock()
 		return
 	}
 
-	rootScreen, screenX, screenY := termimg.GetRootScreenAndOffset(screen)
-
 	switch msg.cachedProto {
 	case termimg.ProtocolKitty:
+		buf := msg.buffer
+		var kittyToEmit []byte
 		if len(msg.cachedKitty) > 0 && !msg.lastEmitted {
 			msg.lastEmitted = true
-			emitKitty(rootScreen, msg.cachedKitty)
+			kittyToEmit = msg.cachedKitty
 		}
-		for y, line := range msg.buffer {
+		msg.mu.Unlock()
+
+		for y, line := range buf {
 			line.Draw(screen, 0, y)
+		}
+		if len(kittyToEmit) > 0 {
+			emitKitty(rootScreen, kittyToEmit)
 		}
 		return
 
@@ -877,7 +915,9 @@ func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
 				msg.mask.Clear()
 				msg.mask = nil
 			}
-			for y, line := range msg.buffer {
+			buf := msg.buffer
+			msg.mu.Unlock()
+			for y, line := range buf {
 				line.Draw(screen, 0, y)
 			}
 			return
@@ -890,7 +930,9 @@ func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
 			cols = len(msg.buffer[msg.textHeight])
 		}
 		if cols == 0 || rows == 0 {
-			for y, line := range msg.buffer {
+			buf := msg.buffer
+			msg.mu.Unlock()
+			for y, line := range buf {
 				line.Draw(screen, 0, y)
 			}
 			return
@@ -918,13 +960,33 @@ func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
 			msg.lastEmitted = false
 
 			if cachedHalfblocks, ok := msg.renderCache[cols]; ok && len(cachedHalfblocks) == rows {
+				msg.touchRenderCacheLocked(cols)
+				msg.mu.Unlock()
 				for y, line := range cachedHalfblocks {
 					line.Draw(screen, 0, y)
 				}
-			} else {
-				for y, line := range msg.buffer {
+				return
+			}
+
+			var dataCopy []byte
+			if len(msg.imageData) > 0 {
+				dataCopy = make([]byte, len(msg.imageData))
+				copy(dataCopy, msg.imageData)
+			}
+			fallbackBuf := msg.buffer
+			msg.mu.Unlock()
+
+			if rendered, err := renderHalfBlocks(dataCopy, cols, rows); err == nil {
+				msg.mu.Lock()
+				msg.putRenderCacheLocked(cols, rendered)
+				msg.mu.Unlock()
+				for y, line := range rendered {
 					line.Draw(screen, 0, y)
 				}
+				return
+			}
+			for y, line := range fallbackBuf {
+				line.Draw(screen, 0, y)
 			}
 			return
 		}
@@ -938,18 +1000,23 @@ func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
 		}
 		msg.mask.Apply()
 
-		for y, line := range msg.buffer {
-			line.Draw(screen, 0, y)
-		}
-
+		buf := msg.buffer
+		var oscToEmit []byte
 		if screenX != msg.lastDrawnX || imgScreenY != msg.lastDrawnY || cols != msg.lastDrawnW || rows != msg.lastDrawnH || !msg.lastEmitted {
 			msg.lastDrawnX = screenX
 			msg.lastDrawnY = imgScreenY
 			msg.lastDrawnW = cols
 			msg.lastDrawnH = rows
 			msg.lastEmitted = true
+			oscToEmit = msg.cachedOSC
+		}
+		msg.mu.Unlock()
 
-			emitOSC1337(rootScreen, screenX, imgScreenY, msg.cachedOSC)
+		for y, line := range buf {
+			line.Draw(screen, 0, y)
+		}
+		if len(oscToEmit) > 0 {
+			emitOSC1337(rootScreen, screenX, imgScreenY, oscToEmit)
 		}
 
 	default:
@@ -957,106 +1024,12 @@ func (msg *FileMessage) Draw(screen mauview.Screen, _ *UIMessage) {
 			msg.mask.Clear()
 			msg.mask = nil
 		}
-		for y, line := range msg.buffer {
+		buf := msg.buffer
+		msg.mu.Unlock()
+		for y, line := range buf {
 			line.Draw(screen, 0, y)
 		}
 	}
 }
 
-func emitKitty(rootScreen tcell.Screen, seq []byte) {
-	if len(seq) == 0 {
-		return
-	}
-	if oscOutputWriter != nil {
-		_, _ = oscOutputWriter.Write(seq)
-		return
-	}
-	if rootScreen != nil {
-		if tty, ok := rootScreen.Tty(); ok && tty != nil {
-			_, _ = tty.Write(seq)
-			return
-		}
-		if _, isSim := rootScreen.(tcell.SimulationScreen); isSim {
-			return
-		}
-	}
-	_, _ = os.Stdout.Write(seq)
-}
-
-func emitOSC1337(rootScreen tcell.Screen, x, y int, oscSeq []byte) {
-	if len(oscSeq) == 0 {
-		return
-	}
-	cup := fmt.Sprintf("\x1b[%d;%dH", y+1, x+1)
-	if oscOutputWriter != nil {
-		_, _ = oscOutputWriter.Write([]byte(cup))
-		_, _ = oscOutputWriter.Write(oscSeq)
-		return
-	}
-	if rootScreen != nil {
-		if tty, ok := rootScreen.Tty(); ok && tty != nil {
-			_, _ = tty.Write([]byte(cup))
-			_, _ = tty.Write(oscSeq)
-			return
-		}
-		if _, isSim := rootScreen.(tcell.SimulationScreen); isSim {
-			return
-		}
-	}
-	_, _ = os.Stdout.WriteString(cup)
-	_, _ = os.Stdout.Write(oscSeq)
-}
-
-// CurrentMask returns the active image mask, if any.
-func (msg *FileMessage) CurrentMask() *termimg.ImageMask {
-	msg.mu.RLock()
-	defer msg.mu.RUnlock()
-	return msg.mask
-}
-
-// ClearMask releases any active cell-masking lock.
-func (msg *FileMessage) ClearMask() {
-	msg.mu.Lock()
-	defer msg.mu.Unlock()
-	if msg.mask != nil {
-		msg.mask.Clear()
-		msg.mask = nil
-	}
-}
-
-// RenderCache returns a copy of the rendered buffer cache for inspection in tests.
-func (msg *FileMessage) RenderCache() map[int][]tstring.TString {
-	msg.mu.RLock()
-	defer msg.mu.RUnlock()
-	if msg.renderCache == nil {
-		return nil
-	}
-	cp := make(map[int][]tstring.TString, len(msg.renderCache))
-	for k, v := range msg.renderCache {
-		lines := make([]tstring.TString, len(v))
-		for i, l := range v {
-			lines[i] = l.Clone()
-		}
-		cp[k] = lines
-	}
-	return cp
-}
-
-// CachedOSC returns a copy of the cached OSC 1337 escape sequence.
-func (msg *FileMessage) CachedOSC() []byte {
-	msg.mu.RLock()
-	defer msg.mu.RUnlock()
-	if msg.cachedOSC == nil {
-		return nil
-	}
-	cp := make([]byte, len(msg.cachedOSC))
-	copy(cp, msg.cachedOSC)
-	return cp
-}
-
-// CachedProto returns the cached protocol.
-func (msg *FileMessage) CachedProto() termimg.Protocol {
-	msg.mu.RLock()
-	defer msg.mu.RUnlock()
-	return msg.cachedProto
-}
+// CurrentMask, ClearMask, CachedOSC, CachedProto are in filemessage_cache.go.

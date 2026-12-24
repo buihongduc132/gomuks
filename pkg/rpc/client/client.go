@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"go.mau.fi/util/exsync"
 	"maunium.net/go/mautrix/id"
@@ -35,6 +36,8 @@ type GomuksClient struct {
 
 	stateRequestQueue     []database.RoomStateGUID
 	stateRequestQueueLock sync.Mutex
+
+	CacheDir string
 }
 
 func NewGomuksClient(baseURL string) (*GomuksClient, error) {
@@ -212,8 +215,23 @@ func (gc *GomuksClient) GetDownloadURL(mxc id.ContentURI, encrypted, preauthed b
 }
 
 func (gc *GomuksClient) Download(mxc id.ContentURI, encrypted bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return gc.DownloadContext(ctx, mxc, encrypted)
+}
+
+func (gc *GomuksClient) DownloadContext(ctx context.Context, mxc id.ContentURI, encrypted bool) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if data, ok := readMediaCache(gc.CacheDir, mxc, encrypted); ok {
+		return data, nil
+	}
 	// TODO fix downloads with non-remote backend
-	resp, err := gc.GomuksAPI.(*rpc.GomuksRPC).DownloadMedia(context.TODO(), rpc.DownloadMediaParams{
+	resp, err := gc.GomuksAPI.(*rpc.GomuksRPC).DownloadMedia(ctx, rpc.DownloadMediaParams{
 		MXC:       mxc,
 		Encrypted: encrypted,
 	})
@@ -221,5 +239,13 @@ func (gc *GomuksClient) Download(mxc id.ContentURI, encrypted bool) ([]byte, err
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	writeMediaCache(gc.CacheDir, mxc, encrypted, data)
+	return data, nil
 }

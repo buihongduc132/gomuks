@@ -32,8 +32,11 @@ func TestNextKittyImageID(t *testing.T) {
 	if id1 == id2 {
 		t.Fatalf("expected unique IDs, got %d == %d", id1, id2)
 	}
-	if id1 > 0x00FFFFFF || id2 > 0x00FFFFFF {
-		t.Fatalf("IDs must be 24-bit, got %d, %d", id1, id2)
+	if (id1>>24)&0xFF == 0 || (id2>>24)&0xFF == 0 {
+		t.Fatalf("IDs must have non-zero idExtra (bits 24..31), got %#08x, %#08x", id1, id2)
+	}
+	if id1&0x00FFFFFF == 0 || id2&0x00FFFFFF == 0 {
+		t.Fatalf("IDs must have non-zero 24-bit lower component, got %#08x, %#08x", id1, id2)
 	}
 }
 

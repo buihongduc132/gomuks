@@ -22,22 +22,48 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"os"
 	"sync/atomic"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 
 	"go.mau.fi/gomuks/tui/messages/tstring"
 )
 
-var nextKittyID uint32
+var (
+	nextKittyID  uint32
+	kittyIDExtra uint32
+)
 
-// NextKittyImageID returns a globally unique 24-bit image ID.
+func init() {
+	seed := uint32(os.Getpid()) ^ uint32(time.Now().UnixNano())
+	extra := (seed % 255) + 1
+	atomic.StoreUint32(&kittyIDExtra, extra)
+}
+
+// NextKittyImageID returns a globally unique 32-bit image ID with non-zero
+// 24-bit lower RGB component and non-zero 8-bit idExtra (bits 24..31).
 func NextKittyImageID() uint32 {
-	id := atomic.AddUint32(&nextKittyID, 1) & 0x00FFFFFF
-	if id == 0 {
-		id = atomic.AddUint32(&nextKittyID, 1) & 0x00FFFFFF
+	for {
+		val := atomic.AddUint32(&nextKittyID, 1)
+		low := val & 0x00FFFFFF
+		if low == 0 {
+			for {
+				cur := atomic.LoadUint32(&kittyIDExtra)
+				next := (cur % 255) + 1
+				if atomic.CompareAndSwapUint32(&kittyIDExtra, cur, next) {
+					break
+				}
+			}
+			continue
+		}
+		extra := atomic.LoadUint32(&kittyIDExtra)
+		if extra == 0 || extra > 255 {
+			extra = 1
+		}
+		return (extra << 24) | low
 	}
-	return id
 }
 
 // Kitty diacritics table (297 characters) per official Kitty graphics protocol specification:
@@ -103,7 +129,17 @@ func FormatKittyTransmit(img image.Image, id uint32, isTmux bool) []byte {
 		rgba = image.NewRGBA(bounds)
 		draw.Draw(rgba, bounds, img, bounds.Min, draw.Src)
 	}
-	rawBytes := rgba.Pix
+	rowBytes := w * 4
+	var rawBytes []byte
+	if rgba.Stride == rowBytes && rgba.Rect.Min.X == 0 && rgba.Rect.Min.Y == 0 && len(rgba.Pix) == h*rowBytes {
+		rawBytes = rgba.Pix
+	} else {
+		rawBytes = make([]byte, h*rowBytes)
+		for y := 0; y < h; y++ {
+			srcStart := rgba.PixOffset(bounds.Min.X, bounds.Min.Y+y)
+			copy(rawBytes[y*rowBytes:(y+1)*rowBytes], rgba.Pix[srcStart:srcStart+rowBytes])
+		}
+	}
 
 	// Chunk raw bytes: max 4096 base64 chars per chunk -> (4096 / 4) * 3 = 3072 raw bytes
 	const chunkSize = 3072
@@ -140,7 +176,7 @@ func FormatKittyTransmit(img image.Image, id uint32, isTmux bool) []byte {
 		payload.WriteString(fmt.Sprintf("m=%d;%s", more, encoded))
 
 		if isTmux {
-			payload.WriteString("\x1b\\\x1b\\")
+			payload.WriteString("\x1b\x1b\\\x1b\\")
 		} else {
 			payload.WriteString("\x1b\\")
 		}
@@ -151,11 +187,22 @@ func FormatKittyTransmit(img image.Image, id uint32, isTmux bool) []byte {
 	return buf.Bytes()
 }
 
+// FormatKittyDelete builds a Kitty Graphics Protocol delete sequence for the given image ID.
+func FormatKittyDelete(id uint32, isTmux bool) []byte {
+	if id == 0 {
+		return nil
+	}
+	if isTmux {
+		return []byte(fmt.Sprintf("\x1bPtmux;\x1b\x1b_Gq=2,a=d,d=I,i=%d\x1b\x1b\\\x1b\\", id))
+	}
+	return []byte(fmt.Sprintf("\x1b_Gq=2,a=d,d=I,i=%d\x1b\\", id))
+}
+
 // CreateKittyPlaceholderBuffer generates a 2D grid of rows lines x cols cells
 // filled with Kitty Unicode Placeholder characters (0x10EEEE) and diacritics.
 // The foreground color of every cell encodes the 24-bit image ID.
 func CreateKittyPlaceholderBuffer(cols, rows int, id uint32) []tstring.TString {
-	if cols <= 0 || rows <= 0 {
+	if cols <= 0 || rows <= 0 || cols > len(kittyDiacritics) || rows > len(kittyDiacritics) {
 		return nil
 	}
 

@@ -102,16 +102,16 @@ func DetectTerminal() TerminalCapability {
 		// GNU Screen does not reliably support graphics passthrough
 		proto = ProtocolHalfBlocks
 	} else if isTmux {
-		if tmuxPassthrough && (isWezTerm || isKitty) {
+		if tmuxPassthrough && isKitty {
 			proto = ProtocolKitty
-		} else if tmuxPassthrough && isITerm2 {
+		} else if tmuxPassthrough && (isITerm2 || isWezTerm) {
 			proto = ProtocolITerm2
 		} else {
 			proto = ProtocolHalfBlocks
 		}
-	} else if isWezTerm || isKitty {
+	} else if isKitty {
 		proto = ProtocolKitty
-	} else if isITerm2 {
+	} else if isITerm2 || isWezTerm {
 		proto = ProtocolITerm2
 	} else {
 		proto = ProtocolHalfBlocks
