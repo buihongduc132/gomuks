@@ -59,6 +59,15 @@ if [ "${1:-}" = "--status" ]; then
 	exit 0
 fi
 
+# ── Managed-path guard ──
+# chat-stack ansible owns wrappers it renders (e.g. gomuks-terminal-dev → pinned
+# release binary). A local build must not overwrite them: pick another BIN_NAME.
+if [ -f "$BIN_DIR/$BIN_NAME" ] && grep -qs 'rendered by ansible' "$BIN_DIR/$BIN_NAME"; then
+	echo "❌ $BIN_DIR/$BIN_NAME is managed by chat-stack ansible (playbooks/gomuks-tui.yml); refusing to overwrite."
+	echo "   Use another name, e.g. BIN_NAME=${BIN_NAME}-local"
+	exit 3
+fi
+
 ROOT="$(git rev-parse --show-toplevel)"
 
 # ── Lockfile guard (mkdir-atomic, PID stale detection) ──
