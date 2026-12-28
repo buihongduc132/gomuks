@@ -58,10 +58,34 @@ Previous commit `34280cea` resolved P1–P8 (`flow/plans/tui-image-perf-p1-p8.md
 | Task | Action | Exact path::function | Search evidence (base + recent worktrees) |
 |---|---|---|---|
 | T1 (P9) | EXTEND | `tui/lib/termimg/picker.go::defaultCheckTmuxPassthrough`, `ResetTmuxPassthroughCache` | `rg DetectTerminal tui/` (21 hits) — no cache exists |
-| T2 (P10+P11) | EXTEND | `tui/messages/filemessage.go::CalculateBuffer`, `Clone`, `tui/messages/filemessage_kitty.go::resetImageCacheLocked`, `tui/lib/termimg/osc1337.go::PreDownscaleForPTYWithConfig` | `rg PreDownscaleForPTY tui/` (11 hits) — no bbox cache or config-passing variant exists |
-| T3 (P12a) | MOVE+EXTEND | `tui/messages/filemessage.go::DownloadPreview,CancelDownload,WaitDownload,downloadWithContext` → `tui/messages/filemessage_download.go` (adds bounded semaphore) | `rg DownloadPreview tui/` (72 hits) — shrinks god-file `filemessage.go` from 1035 to <820 lines |
+| T2 (P10+P11) | EXTEND | `tui/messages/filemessage.go::CalculateBuffer`, `Clone`, `tui/messages/filemessage_kitty.go::resetImageCacheLocked,ClearKittyImage`, `tui/lib/termimg/osc1337.go::PreDownscaleForPTYWithConfig` | `rg PreDownscaleForPTY tui/` (11 hits) — no bbox cache or config-passing variant exists |
+| T3 (P12a) | MOVE+EXTEND | `tui/messages/filemessage.go::DownloadPreview,CancelDownload,WaitDownload,downloadWithContext` → `tui/messages/filemessage_download.go` (adds bounded semaphore + `context.Canceled` non-sticky error handling) | `rg DownloadPreview tui/` (72 hits) — shrinks god-file `filemessage.go` from 1035 to <800 lines |
 | T4 (P12b+P15) | EXTEND | `pkg/rpc/client/client.go::DownloadContext`, `pkg/rpc/client/media_cache.go::readMediaCache,writeMediaCache,pruneMediaCache` | `rg DownloadContext pkg/rpc/client/` (4 hits) — no singleflight/limit/eviction exists |
-| T5 (P13+P14) | EXTEND | `tui/message-view.go::CleanupImages`, `tui/room-view.go::Unload`, `tui/view-main.go::NewMainView` | `rg Unload tui/` (2 hits), `rg RequestRedraw tui/` (20 hits) |
+| T5 (P13+P14) | EXTEND | `tui/message-view.go::CleanupImages,update`, `tui/room-view.go::Unload`, `tui/view-main.go::NewMainView,SwitchRoom` | `rg Unload tui/` (2 hits), `rg RequestRedraw tui/` (20 hits) |
+
+## Design Details (Revised per @V Round 1 `[R1]`–`[R5]`)
+
+- **P9 (`picker.go`)**: Memoize `defaultCheckTmuxPassthrough()` keyed by `os.Getenv("TMUX")` under a `sync.Mutex`, plus `ResetTmuxPassthroughCache()` for tests. Keep `tmuxPassthroughChecker` mock override working unchanged (cache lives inside `defaultCheckTmuxPassthrough`). Avoid redundant `DetectTerminal()` calls in `filemessage.go` / `filemessage_kitty.go`.
+- **P10 + P11 (`filemessage.go`, `filemessage_kitty.go`, `osc1337.go`)**:
+  - Fast-return under `RLock` when `cachedW == width && cachedProto == effectiveProto && bufLen > 0` BEFORE any `imageData` copy.
+  - Track `cachedCols`, `cachedRows` on `FileMessage` (preserved in `Clone()`, cleared in `resetImageCacheLocked()` and `ClearKittyImage()`).
+  - On width change where `cachedProto == effectiveProto && cachedCols == bbox.Cols && cachedRows == bbox.Rows` and cached payload exists (`cachedKitty` for Kitty, `cachedOSC` for iTerm2, `renderCache[bbox.Cols]` for HalfBlocks): reuse the existing payload & image lines, re-wrap only `textBuf` for the new `width`, **preserve `msg.lastEmitted`** (do NOT reset to `false`), and **defer `imageData` copy until after both exact-width and bbox-hit checks miss**.
+  - Add `PreDownscaleForPTYWithConfig(imgData []byte, cfg image.Config, maxW, maxH int)` in `osc1337.go` (`PreDownscaleForPTY` delegates to it) so iTerm2 path reuses cached `imgConfig` without calling `ValidateImageSafety` a second time.
+- **P12a (`filemessage_download.go`)**:
+  - Move `DownloadPreview`, `CancelDownload`, `WaitDownload`, `downloadWithContext`, `parseGoroutineIDs`, `notifyCallbacks`, `isRoomActive`, `requestRedraw` from `filemessage.go` into `filemessage_download.go`.
+  - Gate active downloads with a bounded semaphore (`maxConcurrentDownloads = 4`, configurable via test helper) honoring `ctx.Done()` while waiting for a slot.
+  - When `errors.Is(err, context.Canceled)` (e.g., from `CancelDownload()` on room switch), do **NOT** persist `msg.imageErr` (leave `msg.imageErr = nil`) so re-entering the room can retry cleanly.
+- **P12b + P15 (`client.go`, `media_cache.go`)**:
+  - In `DownloadContext`, deduplicate concurrent in-flight fetches for the same `(mxc, encrypted)` key using an in-flight call table with a **detached fetch context** (cancelled only if ALL waiters cancel, or via ref-counted/timeout context) so caller 1 cancelling does NOT abort caller 2; each waiter still selects on its own `ctx.Done()`.
+  - Cap `io.ReadAll` with `io.LimitReader(resp.Body, maxMediaDownloadBytes+1)` (32 MiB) and return an error if exceeded.
+  - In `media_cache.go`, touch mtime on cache hit (`os.Chtimes`), and on `writeMediaCache` prune oldest files when total size exceeds `MaxCacheBytes` (default 100 MiB, configurable on `GomuksClient` for tests). `pruneMediaCache` skips `.tmp-*` files and directories and ignores `os.ErrNotExist` for concurrency safety.
+- **P13 (`filemessage_kitty.go`, `message-view.go`, `room-view.go`)**:
+  - In `ClearKittyImage()`: zero `imageID`, `cachedKitty`, `lastEmitted`, **AND reset `cachedWidth = 0`, `cachedCols = 0`, `cachedRows = 0`**, and call `msg.uiMsg.InvalidateBuffer()` so returning to the room rebuilds and re-transmits Kitty images cleanly.
+  - Add `MessageView.CleanupImages()`: iterate unique `*messages.FileMessage` in `msgBuffer` (including `uiMsg.ReplyTo` if its renderer is `*messages.FileMessage`), calling `CancelDownload()`, `ClearKittyImage()`, `ClearMask()`. Call `view.content.CleanupImages()` from `RoomView.Unload()`.
+  - On room re-entry (`MessageView.update`), if a `*messages.FileMessage` has `!prefs.DisableDownloads && !prefs.DisableImages` and needs download (`len(imageData) == 0 && imageErr == nil && !downloading`), re-trigger `DownloadPreview()` so previously cancelled downloads recover automatically.
+- **P14 (`view-main.go`)**:
+  - In `messages.RequestRedraw`, call `cur.MessageView().InvalidateTimeline()` **synchronously** (wait-free atomic store — preserves synchronous test contract `TestMainView_CallbackPointerSafety`) and coalesce **only** `mainView.parent.Render()` behind a 16ms debounce timer (with configurable `redrawCoalesceDelay` for tests).
+  - Protect `MainView.currentRoom` access with a mutex or `atomic.Pointer[RoomView]` so background/timer goroutines never race `SwitchRoom`, and stop/guard any pending redraw timer on `SwitchRoom`.
 
 ## Refactor plan (God-File Shrink Ratchet)
 
@@ -115,9 +139,9 @@ Previous commit `34280cea` resolved P1–P8 (`flow/plans/tui-image-perf-p1-p8.md
 3. **P11 trivial/worst**: `CalculateBuffer()` called at width 120 then 100 (both clamp to 66×16) in Kitty/iTerm2/HalfBlocks → `ValidateImageSafety` runs 1× total, Kitty `imageID` unchanged, `cachedOSC` pointer/bytes unchanged, `textBuf` still re-wraps to new width.
 4. **P12a worst**: 20 concurrent `DownloadPreview()` calls → peak active downloads ≤ `maxConcurrentDownloads` (4); cancelling a queued download unblocks immediately without waiting for a slot.
 5. **P12b worst**: 10 concurrent `DownloadContext` calls for same MXC → 1 RPC call; response > 32MiB rejected with error.
-6. **P13 worst**: `RoomView.Unload()` with active downloads, emitted Kitty images, and OSC masks → all downloads cancelled, Kitty delete sequences emitted, masks cleared.
-7. **P14 worst**: 20 rapid `RequestRedraw(roomID)` calls within 5ms → coalesced into ≤ 2 `Render()` calls (1 after debounce window).
-8. **P15 worst**: Disk cache writes exceeding `MaxCacheBytes` → oldest files evicted so total cache size ≤ `MaxCacheBytes`.
+6. **P13 worst (including switch-away-and-back)**: `RoomView.Unload()` with active downloads, emitted Kitty images, OSC masks, and reply-to `FileMessage` → all downloads cancelled (without sticking `context.Canceled` in `imageErr`), Kitty delete sequences emitted and `cachedWidth`/`cachedCols`/`cachedRows` reset + buffer invalidated, masks cleared; re-entering room re-triggers download and re-emits Kitty image cleanly.
+7. **P14 worst**: 20 rapid `RequestRedraw(roomID)` calls within 5ms → `InvalidateTimeline()` is set synchronously on call 1, while `Render()` is coalesced into ≤ 2 calls (1 after 16ms debounce window), race-free with concurrent `SwitchRoom`.
+8. **P15 worst**: Disk cache writes exceeding `MaxCacheBytes` → oldest files evicted so total cache size ≤ `MaxCacheBytes`; `.tmp-*` files and directories are skipped safely.
 
 ### Definition of Done
 - [ ] All RED tests for P9–P15 written & committed by Agent A (fail before implementation).
