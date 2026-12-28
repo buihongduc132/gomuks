@@ -7,6 +7,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -262,16 +263,18 @@ func (gc *GomuksClient) DownloadContext(ctx context.Context, mxc id.ContentURI, 
 		gc.inflightMu.Unlock()
 
 		go func() {
-			defer fetchCancel()
+			defer func() {
+				fetchCancel()
+				gc.inflightMu.Lock()
+				if gc.inflight[key] == call {
+					delete(gc.inflight, key)
+				}
+				gc.inflightMu.Unlock()
+				close(call.done)
+			}()
 			data, err := gc.fetchMedia(fetchCtx, mxc, encrypted)
 			call.data = data
 			call.err = err
-			gc.inflightMu.Lock()
-			if gc.inflight[key] == call {
-				delete(gc.inflight, key)
-			}
-			gc.inflightMu.Unlock()
-			close(call.done)
 		}()
 	} else {
 		call.waiters++
@@ -280,11 +283,12 @@ func (gc *GomuksClient) DownloadContext(ctx context.Context, mxc id.ContentURI, 
 
 	select {
 	case <-call.done:
-		return call.data, call.err
+		return bytes.Clone(call.data), call.err
 	case <-ctx.Done():
 		gc.inflightMu.Lock()
 		call.waiters--
 		if call.waiters <= 0 && gc.inflight[key] == call {
+			delete(gc.inflight, key)
 			call.cancel()
 		}
 		gc.inflightMu.Unlock()

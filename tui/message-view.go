@@ -491,6 +491,11 @@ func (view *MessageView) update(width int) {
 			if fm, ok := uiMsg.Renderer.(*messages.FileMessage); ok && fm != nil && fm.NeedsDownload() {
 				fm.DownloadPreview()
 			}
+			if uiMsg.ReplyTo != nil {
+				if fm, ok := uiMsg.ReplyTo.Renderer.(*messages.FileMessage); ok && fm != nil && fm.NeedsDownload() {
+					fm.DownloadPreview()
+				}
+			}
 		}
 		if !uiMsg.SameDate(prev) {
 			dateChange := messages.NewDateChangeMessage(view.parent.Room, fmt.Sprintf("Date changed to %s", uiMsg.FormatDate()))

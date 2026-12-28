@@ -50,6 +50,7 @@ type MainView struct {
 	activeSpace id.RoomID
 
 	redrawTimer         *time.Timer
+	redrawGen           uint64
 	redrawCoalesceDelay time.Duration
 	//cmdProcessor *CommandProcessor
 	focused mauview.Focusable
@@ -107,8 +108,13 @@ func (ui *GomuksTUI) NewMainView() mauview.Component {
 			if delay <= 0 {
 				delay = 16 * time.Millisecond
 			}
+			gen := mainView.redrawGen
 			mainView.redrawTimer = time.AfterFunc(delay, func() {
 				mainView.roomMu.Lock()
+				if mainView.redrawGen != gen {
+					mainView.roomMu.Unlock()
+					return
+				}
 				mainView.redrawTimer = nil
 				parent := mainView.parent
 				mainView.roomMu.Unlock()
@@ -314,6 +320,7 @@ func (view *MainView) SwitchRoom(roomID id.RoomID) {
 	view.roomList.SetSelected(roomID)
 	view.flex.SetFocused(view.roomView)
 	view.roomMu.Lock()
+	view.redrawGen++
 	if view.redrawTimer != nil {
 		view.redrawTimer.Stop()
 		view.redrawTimer = nil

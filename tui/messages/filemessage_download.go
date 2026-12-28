@@ -220,10 +220,16 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 
 		// Acquire bounded concurrency slot, honoring cancellation immediately while queued.
 		acquired := false
+		var releaseSemOnce sync.Once
+		releaseSem := func() {
+			releaseSemOnce.Do(func() {
+				<-downloadSem
+			})
+		}
 		select {
 		case downloadSem <- struct{}{}:
 			acquired = true
-			defer func() { <-downloadSem }()
+			defer releaseSem()
 		case <-ctx.Done():
 			err = ctx.Err()
 		}
@@ -260,6 +266,9 @@ func (msg *FileMessage) DownloadPreview(onDone ...func()) {
 					}
 				}
 			}
+
+			// Release download slot before redraw and callbacks so user callbacks cannot starve queued downloads.
+			releaseSem()
 		}
 
 		canceled := errors.Is(err, context.Canceled)
