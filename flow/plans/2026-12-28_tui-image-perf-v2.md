@@ -144,12 +144,21 @@ Previous commit `34280cea` resolved P1–P8 (`flow/plans/tui-image-perf-p1-p8.md
 8. **P15 worst**: Disk cache writes exceeding `MaxCacheBytes` → oldest files evicted so total cache size ≤ `MaxCacheBytes`; `.tmp-*` files and directories are skipped safely.
 
 ### Definition of Done
-- [ ] All RED tests for P9–P15 written & committed by Agent A (fail before implementation).
-- [ ] All GREEN fixes for P9–P15 implemented & committed by Agent B; all P9–P15 tests PASS.
-- [ ] `tui/messages/filemessage.go` strictly shrinks (< 1035 lines; target < 800 lines).
-- [ ] Whole-branch code review clean + local gate 6a (`pueue` group `gomuks:test`) PASS with zero new regressions vs baseline.
-- [ ] Separate `@V` verifier APPROVE before merge.
-- [ ] Merged to `main` (rebased/fast-forwarded on `origin/main`), pushed to `origin/main`, deployed via `ops/deploy/deploy-local.sh` (`MODE=client`), live `abw` proof captured, local worktree cleaned up, post-merge tests & `@V` PASS.
+- [x] All RED tests for P9–P15 written & committed by Agent A (`ea212a43`, all 4 packages FAIL before implementation).
+- [x] All GREEN fixes for P9–P15 implemented & committed by Agent B (`6eedac56`, review fixes `0d1487c6`); all P1–P15 tests PASS with `-count=1 -race`.
+- [x] `tui/messages/filemessage.go` strictly shrinks (`1035 -> 829` lines, `< 1035`).
+- [x] Whole-branch code review (`coder-rev`, F1–F6 resolved in `0d1487c6`) + local gate 6a (`pueue` tasks `25295`, `25298`, `25299` in `gomuks:test`) PASS with zero new regressions vs baseline.
+- [x] Separate `@V` verifier APPROVE (`98cb0b15` on `6eedac56`, `6b56bf89` on `0d1487c6`); gold-plating diff audit: `visible 10 | mapped 10 | removed 0 | overengineered shrunk 0`.
+- [ ] Merged to `origin/main`, deployed via `ops/deploy/deploy-local.sh` (`MODE=client BIN_NAME=gomuks-terminal-dev-local`), live `abw` proof captured, local worktree cleaned up.
+
+## Verification Ledger
+- Plan `@V` EXIT: `133c75ee` — APPROVE (`f7bdcf8d`)
+- RED commit (Agent A): `ea212a43`
+- GREEN commit (Agent B): `6eedac56`
+- Code review fixes (`coder-rev` F1–F6): `0d1487c6`
+- Step 6a pueue evidence: `gomuks:test` tasks `25295`, `25298`, `25299` (`-count=1 -race` PASS)
+- Gold-plating diff audit: `visible 10 | mapped 10 | removed 0 | overengineered shrunk 0`
+- Work `@V` APPROVE: `6b56bf89` on `0d1487c6`
 
 ### Failure Modes & Rollback
 - **Failure modes**: Pre-existing 2 M3 tests in `tui/messages/filemessage_test.go` fail on baseline `34280cea` (unrelated to P9–P15; do not regress any passing test). `branchlet create` is blocked because `/data/worktrees` is unmounted — reusing clean merged worktree `.worktrees/tui-image-perf`.
@@ -161,4 +170,4 @@ Previous commit `34280cea` resolved P1–P8 (`flow/plans/tui-image-perf-p1-p8.md
 - **cite-strip-cost-audit**: MINIMAL — every task maps 1:1 to a measured defect in `origin/main` and `[U1]`/`[U2]`; zero speculative features.
 
 ## Root-Cause Statement
-this is the deepest root cause. Which is the root cause of the TUI image loading and rendering sluggishness (tmux subprocess storm, per-update multi-MB imageData copies, redundant decode/resize/re-emit on bbox-invariant resizes, unbounded concurrent downloads/redraw storms, and leaked room-switch resources) and the peering cache/lifecycle gaps across `termimg`, `tui/messages`, `pkg/rpc/client`, and `tui` view lifecycle. Because `FileMessage` and `MessageView` lacked memoization at the terminal-capability and cell-bbox boundaries, bounded concurrency/coalescing on async media I/O, and lifecycle teardown on room switch, every timeline tick and room transition repeated expensive work synchronously or leaked resources. Verifier verdict: pending @V plan review.
+this is the deepest root cause. Which is the root cause of the TUI image loading and rendering sluggishness (tmux subprocess storm, per-update multi-MB imageData copies, redundant decode/resize/re-emit on bbox-invariant resizes, unbounded concurrent downloads/redraw storms, and leaked room-switch resources) and the peering cache/lifecycle gaps across `termimg`, `tui/messages`, `pkg/rpc/client`, and `tui` view lifecycle. Because `FileMessage` and `MessageView` lacked memoization at the terminal-capability and cell-bbox boundaries, bounded concurrency/coalescing on async media I/O, and lifecycle teardown on room switch, every timeline tick and room transition repeated expensive work synchronously or leaked resources. Verifier verdict: APPROVE (`f7bdcf8d` plan, `6b56bf89` work on `0d1487c6`).
