@@ -37,7 +37,21 @@ type GomuksClient struct {
 	stateRequestQueue     []database.RoomStateGUID
 	stateRequestQueueLock sync.Mutex
 
-	CacheDir string
+	CacheDir      string
+	MaxCacheBytes int64
+
+	inflightMu sync.Mutex
+	inflight   map[string]*inflightDownload
+}
+
+const maxMediaDownloadBytes = 32 * 1024 * 1024 // 32 MiB
+
+type inflightDownload struct {
+	done    chan struct{}
+	data    []byte
+	err     error
+	cancel  context.CancelFunc
+	waiters int
 }
 
 func NewGomuksClient(baseURL string) (*GomuksClient, error) {
@@ -230,6 +244,55 @@ func (gc *GomuksClient) DownloadContext(ctx context.Context, mxc id.ContentURI, 
 	if data, ok := readMediaCache(gc.CacheDir, mxc, encrypted); ok {
 		return data, nil
 	}
+
+	key := mediaCacheKey(mxc, encrypted)
+	gc.inflightMu.Lock()
+	if gc.inflight == nil {
+		gc.inflight = make(map[string]*inflightDownload)
+	}
+	call, exists := gc.inflight[key]
+	if !exists {
+		fetchCtx, fetchCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		call = &inflightDownload{
+			done:    make(chan struct{}),
+			cancel:  fetchCancel,
+			waiters: 1,
+		}
+		gc.inflight[key] = call
+		gc.inflightMu.Unlock()
+
+		go func() {
+			defer fetchCancel()
+			data, err := gc.fetchMedia(fetchCtx, mxc, encrypted)
+			call.data = data
+			call.err = err
+			gc.inflightMu.Lock()
+			if gc.inflight[key] == call {
+				delete(gc.inflight, key)
+			}
+			gc.inflightMu.Unlock()
+			close(call.done)
+		}()
+	} else {
+		call.waiters++
+		gc.inflightMu.Unlock()
+	}
+
+	select {
+	case <-call.done:
+		return call.data, call.err
+	case <-ctx.Done():
+		gc.inflightMu.Lock()
+		call.waiters--
+		if call.waiters <= 0 && gc.inflight[key] == call {
+			call.cancel()
+		}
+		gc.inflightMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (gc *GomuksClient) fetchMedia(ctx context.Context, mxc id.ContentURI, encrypted bool) ([]byte, error) {
 	// TODO fix downloads with non-remote backend
 	resp, err := gc.GomuksAPI.(*rpc.GomuksRPC).DownloadMedia(ctx, rpc.DownloadMediaParams{
 		MXC:       mxc,
@@ -239,13 +302,16 @@ func (gc *GomuksClient) DownloadContext(ctx context.Context, mxc id.ContentURI, 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaDownloadBytes+1))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		return nil, err
 	}
-	writeMediaCache(gc.CacheDir, mxc, encrypted, data)
+	if len(data) > maxMediaDownloadBytes {
+		return nil, fmt.Errorf("media download exceeds %d byte limit", maxMediaDownloadBytes)
+	}
+	writeMediaCache(gc.CacheDir, mxc, encrypted, data, gc.MaxCacheBytes)
 	return data, nil
 }

@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,24 +51,58 @@ type TerminalCapability struct {
 // default execution running genuine tmux command.
 var tmuxPassthroughChecker = defaultCheckTmuxPassthrough
 
+var (
+	tmuxPassthroughMu     sync.Mutex
+	tmuxPassthroughCached bool
+	tmuxPassthroughEnvKey string
+	tmuxPassthroughResult bool
+)
+
+// ResetTmuxPassthroughCache clears the memoized tmux allow-passthrough probe result.
+func ResetTmuxPassthroughCache() {
+	tmuxPassthroughMu.Lock()
+	tmuxPassthroughCached = false
+	tmuxPassthroughEnvKey = ""
+	tmuxPassthroughResult = false
+	tmuxPassthroughMu.Unlock()
+}
+
+// IsTmux reports whether the process is running inside a tmux session without invoking tmux.
+func IsTmux() bool {
+	return os.Getenv("TMUX") != ""
+}
+
 func parseTmuxPassthrough(out string) bool {
 	val := strings.ToLower(strings.TrimSpace(out))
 	return val == "on" || val == "1" || val == "yes" || val == "all"
 }
 
 func defaultCheckTmuxPassthrough() bool {
-	if os.Getenv("TMUX") == "" {
+	tmuxEnv := os.Getenv("TMUX")
+	if tmuxEnv == "" {
 		return false
 	}
+	tmuxPassthroughMu.Lock()
+	if tmuxPassthroughCached && tmuxPassthroughEnvKey == tmuxEnv {
+		res := tmuxPassthroughResult
+		tmuxPassthroughMu.Unlock()
+		return res
+	}
+	tmuxPassthroughMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "tmux", "show", "-gv", "allow-passthrough")
 	out, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-	return parseTmuxPassthrough(string(out))
+	res := err == nil && parseTmuxPassthrough(string(out))
+
+	tmuxPassthroughMu.Lock()
+	tmuxPassthroughCached = true
+	tmuxPassthroughEnvKey = tmuxEnv
+	tmuxPassthroughResult = res
+	tmuxPassthroughMu.Unlock()
+	return res
 }
 
 // IsTmuxPassthroughSupported checks if tmux allow-passthrough option is enabled.

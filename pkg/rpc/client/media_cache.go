@@ -22,9 +22,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 
 	"maunium.net/go/mautrix/id"
 )
+
+const defaultMaxMediaCacheBytes = 100 * 1024 * 1024 // 100 MiB
 
 func mediaCacheDir(override string) (string, error) {
 	if override != "" {
@@ -53,10 +58,12 @@ func readMediaCache(dir string, mxc id.ContentURI, encrypted bool) ([]byte, bool
 	if err != nil || len(data) == 0 {
 		return nil, false
 	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
 	return data, true
 }
 
-func writeMediaCache(dir string, mxc id.ContentURI, encrypted bool, data []byte) {
+func writeMediaCache(dir string, mxc id.ContentURI, encrypted bool, data []byte, maxBytes int64) {
 	if len(data) == 0 {
 		return
 	}
@@ -93,4 +100,63 @@ func writeMediaCache(dir string, mxc id.ContentURI, encrypted bool, data []byte)
 		return
 	}
 	cleanup = false
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxMediaCacheBytes
+	}
+	pruneMediaCache(cacheDir, maxBytes)
+}
+
+type cachedMediaFile struct {
+	path    string
+	size    int64
+	modTime time.Time
+}
+
+func pruneMediaCache(cacheDir string, maxBytes int64) {
+	if maxBytes <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	var files []cachedMediaFile
+	var totalSize int64
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".tmp-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		sz := info.Size()
+		totalSize += sz
+		files = append(files, cachedMediaFile{
+			path:    filepath.Join(cacheDir, entry.Name()),
+			size:    sz,
+			modTime: info.ModTime(),
+		})
+	}
+	if totalSize <= maxBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for _, f := range files {
+		if totalSize <= maxBytes {
+			break
+		}
+		err := os.Remove(f.path)
+		if err == nil || os.IsNotExist(err) {
+			totalSize -= f.size
+		}
+	}
 }

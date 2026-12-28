@@ -43,6 +43,8 @@ func (msg *FileMessage) applyBufferResultLocked(buf []tstring.TString, width int
 	}
 	msg.buffer = buf
 	msg.cachedWidth = width
+	msg.cachedCols = 0
+	msg.cachedRows = 0
 	msg.cachedProto = proto
 	msg.cachedOSC = osc
 	msg.cachedKitty = kitty
@@ -54,6 +56,8 @@ func (msg *FileMessage) applyBufferResultLocked(buf []tstring.TString, width int
 func (msg *FileMessage) resetImageCacheLocked() uint32 {
 	delID := msg.takePendingKittyDeleteLocked()
 	msg.cachedWidth = 0
+	msg.cachedCols = 0
+	msg.cachedRows = 0
 	msg.cachedProto = ""
 	msg.cachedOSC = nil
 	msg.cachedKitty = nil
@@ -80,7 +84,7 @@ func buildKittyImagePayload(dataCopy []byte, cols, rows int) ([]tstring.TString,
 	resized := imaging.Fit(img, targetPxW, targetPxH, imaging.Lanczos)
 
 	id := termimg.NextKittyImageID()
-	isTmux := termimg.DetectTerminal().IsTmux
+	isTmux := termimg.IsTmux()
 	kittySeq := termimg.FormatKittyTransmit(resized, id, isTmux)
 	placeholder := termimg.CreateKittyPlaceholderBuffer(cols, rows, id)
 	return placeholder, kittySeq, id, nil
@@ -97,8 +101,16 @@ func (msg *FileMessage) ClearKittyImage() {
 	msg.imageID = 0
 	msg.cachedKitty = nil
 	msg.lastEmitted = false
+	msg.cachedWidth = 0
+	msg.cachedCols = 0
+	msg.cachedRows = 0
+	msg.buffer = nil
+	uiMsg := msg.uiMsg
 	msg.mu.Unlock()
 
+	if uiMsg != nil {
+		uiMsg.InvalidateBuffer()
+	}
 	if delID != 0 {
 		emitKittyDelete(delID)
 	}
@@ -108,7 +120,7 @@ func emitKittyDelete(id uint32) {
 	if id == 0 {
 		return
 	}
-	isTmux := termimg.DetectTerminal().IsTmux
+	isTmux := termimg.IsTmux()
 	seq := termimg.FormatKittyDelete(id, isTmux)
 	emitKitty(nil, seq)
 }

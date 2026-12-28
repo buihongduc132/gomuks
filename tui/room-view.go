@@ -134,8 +134,15 @@ func NewRoomView(parent *MainView, room *store.RoomStore) *RoomView {
 }
 
 func (view *RoomView) Unload() {
-	view.unlistenTimeline()
-	view.unlistenMeta()
+	if view.content != nil {
+		view.content.CleanupImages()
+	}
+	if view.unlistenTimeline != nil {
+		view.unlistenTimeline()
+	}
+	if view.unlistenMeta != nil {
+		view.unlistenMeta()
+	}
 }
 
 func (view *RoomView) SetInputChangedFunc(fn func(room *RoomView, text string)) *RoomView {

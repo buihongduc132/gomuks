@@ -87,16 +87,21 @@ func hasAlpha(img image.Image) bool {
 // Image safety is validated first to reject decompression bombs (>16MP) before decoding.
 // Alpha transparency is preserved by encoding transparent images or PNGs as PNG.
 func PreDownscaleForPTY(imgData []byte, maxW, maxH int) ([]byte, error) {
+	cfg, err := ValidateImageSafety(bytes.NewReader(imgData))
+	if err != nil {
+		return nil, fmt.Errorf("pre-downscale safety validation failed: %w", err)
+	}
+	return PreDownscaleForPTYWithConfig(imgData, cfg, maxW, maxH)
+}
+
+// PreDownscaleForPTYWithConfig downscales giant images using a pre-validated image.Config
+// so callers that already ran ValidateImageSafety do not re-parse image headers.
+func PreDownscaleForPTYWithConfig(imgData []byte, cfg image.Config, maxW, maxH int) ([]byte, error) {
 	if maxW <= 0 {
 		maxW = DefaultMaxPTYWidth
 	}
 	if maxH <= 0 {
 		maxH = DefaultMaxPTYHeight
-	}
-
-	cfg, err := ValidateImageSafety(bytes.NewReader(imgData))
-	if err != nil {
-		return nil, fmt.Errorf("pre-downscale safety validation failed: %w", err)
 	}
 
 	// If image already fits within bounds, return original bytes without re-encoding

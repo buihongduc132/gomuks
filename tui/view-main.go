@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -44,8 +45,12 @@ type MainView struct {
 
 	roomList    *RoomList
 	roomView    *mauview.Box
+	roomMu      sync.Mutex
 	currentRoom *RoomView
 	activeSpace id.RoomID
+
+	redrawTimer         *time.Timer
+	redrawCoalesceDelay time.Duration
 	//cmdProcessor *CommandProcessor
 	focused mauview.Focusable
 
@@ -62,8 +67,9 @@ type MainView struct {
 
 func (ui *GomuksTUI) NewMainView() mauview.Component {
 	mainView := &MainView{
-		flex:     mauview.NewFlex().SetDirection(mauview.FlexColumn),
-		roomView: mauview.NewBox(nil).SetBorder(false),
+		flex:                mauview.NewFlex().SetDirection(mauview.FlexColumn),
+		roomView:            mauview.NewBox(nil).SetBorder(false),
+		redrawCoalesceDelay: 16 * time.Millisecond,
 
 		matrix: ui.gmx,
 		config: ui.Config,
@@ -79,17 +85,39 @@ func (ui *GomuksTUI) NewMainView() mauview.Component {
 	mainView.BumpFocus(nil)
 
 	messages.ActiveRoomChecker = func(roomID id.RoomID) bool {
+		mainView.roomMu.Lock()
 		cur := mainView.currentRoom
+		mainView.roomMu.Unlock()
 		return cur != nil && cur.Room != nil && cur.Room.ID == roomID
 	}
 	messages.RequestRedraw = func(roomID id.RoomID) {
+		mainView.roomMu.Lock()
 		cur := mainView.currentRoom
-		if cur != nil && cur.Room != nil && cur.Room.ID == roomID {
-			cur.MessageView().InvalidateTimeline()
-			if mainView.parent != nil && mainView.parent.app != nil {
-				mainView.parent.Render()
-			}
+		if cur == nil || cur.Room == nil || cur.Room.ID != roomID {
+			mainView.roomMu.Unlock()
+			return
 		}
+		cur.MessageView().InvalidateTimeline()
+		if mainView.parent == nil || mainView.parent.app == nil {
+			mainView.roomMu.Unlock()
+			return
+		}
+		if mainView.redrawTimer == nil {
+			delay := mainView.redrawCoalesceDelay
+			if delay <= 0 {
+				delay = 16 * time.Millisecond
+			}
+			mainView.redrawTimer = time.AfterFunc(delay, func() {
+				mainView.roomMu.Lock()
+				mainView.redrawTimer = nil
+				parent := mainView.parent
+				mainView.roomMu.Unlock()
+				if parent != nil && parent.app != nil {
+					parent.Render()
+				}
+			})
+		}
+		mainView.roomMu.Unlock()
 	}
 
 	ui.MainView = mainView
@@ -285,11 +313,20 @@ func (view *MainView) SwitchRoom(roomID id.RoomID) {
 	debug.Print("Selecting room", roomID)
 	view.roomList.SetSelected(roomID)
 	view.flex.SetFocused(view.roomView)
-	if view.currentRoom != nil {
-		view.currentRoom.Unload()
+	view.roomMu.Lock()
+	if view.redrawTimer != nil {
+		view.redrawTimer.Stop()
+		view.redrawTimer = nil
+	}
+	oldRoom := view.currentRoom
+	view.roomMu.Unlock()
+	if oldRoom != nil {
+		oldRoom.Unload()
 	}
 	currentRoom := NewRoomView(view, roomData)
+	view.roomMu.Lock()
 	view.currentRoom = currentRoom
+	view.roomMu.Unlock()
 	view.roomView.SetInnerComponent(currentRoom)
 	view.roomView.Focus()
 	view.MarkRead(currentRoom)

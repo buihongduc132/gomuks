@@ -65,6 +65,38 @@ func (view *MessageView) InvalidateTimeline() {
 	view.invalidated.Store(true)
 }
 
+// CleanupImages cancels in-flight downloads, deletes emitted Kitty images,
+// and clears OSC masks for all unique FileMessages in the message buffer.
+func (view *MessageView) CleanupImages() {
+	view.lock.RLock()
+	seen := make(map[*messages.FileMessage]struct{})
+	var fileMsgs []*messages.FileMessage
+	collect := func(uiMsg *messages.UIMessage) {
+		if uiMsg == nil {
+			return
+		}
+		if fm, ok := uiMsg.Renderer.(*messages.FileMessage); ok && fm != nil {
+			if _, dup := seen[fm]; !dup {
+				seen[fm] = struct{}{}
+				fileMsgs = append(fileMsgs, fm)
+			}
+		}
+	}
+	for _, uiMsg := range view.msgBuffer {
+		collect(uiMsg)
+		if uiMsg != nil && uiMsg.ReplyTo != nil {
+			collect(uiMsg.ReplyTo)
+		}
+	}
+	view.lock.RUnlock()
+
+	for _, fm := range fileMsgs {
+		fm.CancelDownload()
+		fm.ClearKittyImage()
+		fm.ClearMask()
+	}
+}
+
 func NewMessageView(parent *RoomView) *MessageView {
 	mv := &MessageView{
 		parent: parent,
@@ -454,6 +486,11 @@ func (view *MessageView) update(width int) {
 		uiMsg := evt.RenderMeta.(*messages.UIMessage)
 		if uiMsg == nil {
 			continue
+		}
+		if !view.config.Preferences.DisableDownloads && !view.config.Preferences.DisableImages {
+			if fm, ok := uiMsg.Renderer.(*messages.FileMessage); ok && fm != nil && fm.NeedsDownload() {
+				fm.DownloadPreview()
+			}
 		}
 		if !uiMsg.SameDate(prev) {
 			dateChange := messages.NewDateChangeMessage(view.parent.Room, fmt.Sprintf("Date changed to %s", uiMsg.FormatDate()))
