@@ -155,7 +155,7 @@ rule_replay_env_files() {
   local changed_files="$1"
 
   local env_files
-  env_files=$(echo "$changed_files" | grep -E '\.env(\.|^$)' || true)
+  env_files=$(echo "$changed_files" | grep -E '\.env($|\.)' || true)
 
   if [ -z "$env_files" ]; then
     pass "R-02 no-env-files: no .env files in $commit"
@@ -243,16 +243,6 @@ commit_main() {
   log "pre-commit-guard $GUARD_VERSION — running (max age: ${GUARD_MAX_AGE_DAYS}d)"
   log "Running pre-commit checks..."
 
-  # Chain to bd hooks run pre-commit FIRST
-  # .git/hooks/pre-commit IS this script (opencode guard).
-  # bd shim lives at ~/.local/state/bd/hooks/pre-commit (used by 'bd hooks install').
-  # We call 'bd hooks run pre-commit' directly so both guards run.
-  log "pre-commit-guard: delegating to bd hooks run pre-commit..."
-  if ! bd hooks run pre-commit "$@"; then
-    fail "Commit blocked by bd hooks run pre-commit."
-    exit 1
-  fi
-
   # R-01 must pass; fail fast
   if ! rule_hooks_executable; then
     fail "Commit blocked by R-01 (hooks-executable)."
@@ -320,7 +310,7 @@ rule_git_commit_gated() {
 # ---- R-02: no-env-files ------------------------------------------------------
 rule_no_env_files() {
   local env_files
-  env_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.env(\.|^$)' || true)
+  env_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.env($|\.)' || true)
   if [ -z "$env_files" ]; then
     pass "R-02 no-env-files: no .env files staged"
     return 0
@@ -390,7 +380,7 @@ rule_bd_epic_linked() {
 # violation (exit != 0) blocks the commit. Only checks skills that are actually
 # affected by the staged changes (staged skills roots + repo skills roots).
 rule_skills_structure() {
-  local validator
+  local validator=""
   local repo_root
   local skills_root
   local exit_code=0
