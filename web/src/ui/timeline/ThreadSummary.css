@@ -1,0 +1,97 @@
+div.thread-summary {
+	box-sizing: border-box;
+	max-width: 100%;
+	margin-top: .25rem;
+	padding: 0 var(--timeline-horizontal-padding);
+	padding-left: calc(var(--timeline-horizontal-padding) + var(--timeline-avatar-total-size));
+
+	> blockquote.reply-body {
+		overflow-wrap: anywhere;
+	}
+
+	> div.thread-summary-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: .375rem;
+
+		> button {
+			min-height: 1.75rem;
+			padding: .25rem .5rem;
+			border: 1px solid var(--border-color);
+			font-size: var(--small-font-size);
+			color: var(--semisecondary-text-color);
+
+			&:hover, &:focus {
+				background-color: var(--light-hover-color);
+			}
+
+			&:focus-visible {
+				outline: 2px solid var(--link-text-color);
+				outline-offset: 1px;
+			}
+		}
+
+		> button.open-thread {
+			flex-wrap: wrap;
+			justify-content: start;
+			gap: .125rem .5rem;
+			text-align: left;
+
+			&.selected {
+				border-color: var(--link-text-color);
+				box-shadow: 0 0 0 1px var(--link-text-color);
+			}
+
+			> span {
+				white-space: nowrap;
+			}
+
+			> span.participants {
+				display: flex;
+				gap: .125rem;
+
+				> img.avatar {
+					width: 1.25rem;
+					height: 1.25rem;
+				}
+			}
+
+			> span.reply-count {
+				font-weight: bold;
+				color: var(--link-text-color);
+			}
+
+			> span.unread-count {
+				padding: 0 .375rem;
+				border-radius: 1rem;
+				font-weight: bold;
+				color: var(--text-color);
+				background-color: var(--timeline-jump-bg-color);
+			}
+
+			> span.failed-count {
+				font-weight: bold;
+				color: var(--error-text-color, var(--error-color));
+			}
+		}
+	}
+
+	> div.thread-peek {
+		--timeline-horizontal-padding: .5rem;
+		--timeline-status-size: 2rem;
+
+		margin-top: .25rem;
+		border-left: 2px solid var(--border-color);
+
+		/* The peek is attached to a message, so the date of the first reply would only be noise. */
+		> div.date-separator:first-child {
+			display: none;
+		}
+	}
+}
+
+@media screen and (max-width: 45rem) {
+	div.thread-summary > div.thread-summary-row > button.open-thread > span.view-thread {
+		display: none;
+	}
+}

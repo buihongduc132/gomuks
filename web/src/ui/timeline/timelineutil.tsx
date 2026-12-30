@@ -13,14 +13,19 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import equal from "fast-deep-equal"
 import { JSX } from "react"
-import { MemDBEvent, MemberEventContent } from "@/api/types"
+import { EventID, MemDBEvent, MemberEventContent } from "@/api/types"
 import { Preferences } from "@/api/types/preferences"
+import { getEventThreadRoot } from "@/util/validation.ts"
+import ThreadSummary from "./ThreadSummary.tsx"
 import TimelineEvent, { TimelineEventViewType } from "./TimelineEvent.tsx"
 import { HiddenEvent, getBodyType } from "./content"
+import { CollapsedThread, collectThreads } from "./threads.ts"
 
 interface renderTimelineListParams {
 	prevEventOverride?: MemDBEvent
+	openThread?: EventID
 }
 
 function isHiddenEvent(entry: MemDBEvent): boolean {
@@ -63,14 +68,35 @@ function shouldHide(entry: MemDBEvent, prefs: Preferences): boolean {
 	return false
 }
 
+// Events that aren't drawn show their read receipts on the previous drawn event.
+// The array identity only changes when the content does to avoid unnecessary re-renders.
+function flattenReceipts(timeline: (MemDBEvent | null)[], isDrawn: (evt: MemDBEvent) => boolean) {
+	let target: MemDBEvent | null = null
+	let flattened: EventID[] = []
+	const flush = () => {
+		if (target && !equal(target.receipt_flattening ?? [], flattened)) {
+			target.receipt_flattening = flattened
+		}
+	}
+	for (const evt of timeline) {
+		if (evt && isDrawn(evt)) {
+			flush()
+			target = evt
+			flattened = []
+		} else if (evt) {
+			flattened.push(evt.event_id)
+		}
+	}
+	flush()
+}
+
 export function renderTimelineList(
 	viewType: TimelineEventViewType,
 	timeline: (MemDBEvent | null)[],
 	prefs: Preferences,
-	{ prevEventOverride }: renderTimelineListParams = {},
+	{ prevEventOverride, openThread }: renderTimelineListParams = {},
 ): (JSX.Element | null)[] {
 	let prevEvt: MemDBEvent | null = prevEventOverride ?? null
-	let receiptMergeIdx: number | null = null
 	const flattenedPrefs = {
 		small_replies: prefs.small_replies,
 		small_threads: viewType !== "thread" && prefs.small_threads,
@@ -80,33 +106,30 @@ export function renderTimelineList(
 		show_redacted_events: prefs.show_redacted_events,
 		show_hidden_events: prefs.show_hidden_events,
 	}
-	return timeline.map(entry => {
-		if (!entry) {
-			return null
-		} else if (shouldHide(entry, flattenedPrefs)) {
-			if (prevEvt && viewType === "timeline" && flattenedPrefs.display_read_receipts) {
-				// Completely pointless optimization to avoid recreating the receipt_flattening array on every render
-				if (!prevEvt.receipt_flattening) {
-					prevEvt.receipt_flattening = [entry.event_id]
-					receiptMergeIdx = null
-				} else if (receiptMergeIdx === null) {
-					prevEvt.receipt_flattening.push(entry.event_id)
-				} else if (prevEvt.receipt_flattening[receiptMergeIdx] === entry.event_id) {
-					receiptMergeIdx += 1
-				} else {
-					prevEvt.receipt_flattening = prevEvt.receipt_flattening.slice(0, receiptMergeIdx)
-					prevEvt.receipt_flattening.push(entry.event_id)
-					receiptMergeIdx = null
-				}
-			}
+	const hidden = new Set(timeline.filter(entry => entry && shouldHide(entry, flattenedPrefs)))
+	const threads = viewType === "timeline" ? collectThreads(timeline, evt => hidden.has(evt)) : null
+	if (viewType === "timeline" && flattenedPrefs.display_read_receipts) {
+		flattenReceipts(timeline, evt => !hidden.has(evt) && !getEventThreadRoot(evt))
+	}
+	const renderThread = (thread: CollapsedThread) => <ThreadSummary
+		key={`thread-${thread.root}`}
+		thread={thread}
+		prevEvt={prevEvt}
+		isOpen={thread.root === openThread}
+	/>
+	return timeline.flatMap(entry => {
+		if (!entry || hidden.has(entry)) {
 			return null
 		}
-		if (
-			prevEvt?.receipt_flattening
-			&& receiptMergeIdx !== null
-			&& prevEvt.receipt_flattening.length > receiptMergeIdx
-		) {
-			prevEvt.receipt_flattening = prevEvt.receipt_flattening.slice(0, receiptMergeIdx)
+		const threadRoot = threads ? getEventThreadRoot(entry) : undefined
+		if (threadRoot) {
+			const thread = threads?.get(threadRoot)
+			if (!thread || thread.rootVisible || thread.replies[0] !== entry) {
+				return null
+			}
+			const row = renderThread(thread)
+			prevEvt = entry
+			return row
 		}
 		const thisEvt = <TimelineEvent
 			key={entry.rowid}
@@ -115,9 +138,10 @@ export function renderTimelineList(
 			smallReplies={flattenedPrefs.small_replies}
 			smallThreads={flattenedPrefs.small_threads}
 			viewType={viewType}
+			receiptFlattening={entry.receipt_flattening}
 		/>
 		prevEvt = entry
-		receiptMergeIdx = 0
-		return thisEvt
+		const thread = threads?.get(entry.event_id)
+		return thread ? [thisEvt, renderThread(thread)] : thisEvt
 	})
 }

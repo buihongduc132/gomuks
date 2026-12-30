@@ -13,18 +13,48 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
-import type { EventID, MemDBEvent, UserID } from "../types"
+import { EventID, MemDBEvent, TimelineRowID, UnreadType, UserID } from "../types"
 
+function newestRow(events: MemDBEvent[]): TimelineRowID {
+	return events.reduce((row, evt) => evt.pending ? row : Math.max(row, evt.timeline_rowid), -Infinity)
+}
+
+// Tracks which thread replies the user has seen. Only kept in memory: the read receipt is for the whole room,
+// so it moves past thread replies that are collapsed in the timeline.
 export class ThreadReadState {
-	init(_timeline: (MemDBEvent | null)[], _unreadMessages: number): void {
-		throw new Error("not implemented")
+	#baseline: TimelineRowID | null = null
+	readonly #readUpTo = new Map<EventID, TimelineRowID>()
+
+	init(timeline: (MemDBEvent | null)[], unreadMessages: number) {
+		if (this.#baseline !== null) {
+			return
+		}
+		const events = timeline.filter(evt => evt !== null && !evt.pending) as MemDBEvent[]
+		for (const evt of events.reverse()) {
+			if (unreadMessages <= 0) {
+				this.#baseline = evt.timeline_rowid
+				return
+			}
+			this.#baseline = evt.timeline_rowid - 1
+			if (evt.unread_type & UnreadType.Normal) {
+				unreadMessages--
+			}
+		}
 	}
 
-	unreadCount(_root: EventID, _replies: MemDBEvent[], _ownUserID: UserID): number {
-		throw new Error("not implemented")
+	unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number {
+		if (this.#baseline === null) {
+			return 0
+		}
+		const readUpTo = Math.max(
+			this.#baseline,
+			this.#readUpTo.get(root) ?? -Infinity,
+			newestRow(replies.filter(evt => evt.sender === ownUserID)),
+		)
+		return replies.filter(evt => evt.sender !== ownUserID && evt.timeline_rowid > readUpTo).length
 	}
 
-	markRead(_root: EventID, _replies: MemDBEvent[]): void {
-		throw new Error("not implemented")
+	markRead(root: EventID, replies: MemDBEvent[]) {
+		this.#readUpTo.set(root, Math.max(this.#readUpTo.get(root) ?? -Infinity, newestRow(replies)))
 	}
 }

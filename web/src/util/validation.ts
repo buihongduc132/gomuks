@@ -62,8 +62,10 @@ export function getThreadRoot(rel: RelatesTo | undefined): EventID | undefined {
 	return rel?.rel_type === "m.thread" && isEventID(rel.event_id) ? rel.event_id : undefined
 }
 
-export function getEventThreadRoot(_evt?: MemDBEvent | null): EventID | undefined {
-	throw new Error("not implemented")
+// The relation in the content is lost when an event is redacted, but the database columns are not.
+export function getEventThreadRoot(evt?: MemDBEvent | null): EventID | undefined {
+	return getThreadRoot(getRelatesTo(evt))
+		?? getThreadRoot({ rel_type: evt?.relation_type, event_id: evt?.relates_to })
 }
 
 export function isThread(rel: RelatesTo | undefined): boolean {

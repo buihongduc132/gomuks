@@ -21,11 +21,18 @@ import {
 	maybeRedactMemberEvent,
 	useRoomMember,
 } from "@/api/statestore"
-import { MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
+import { EventID, MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
 import { formatFullTime, formatShortTime, isSameDay, newSafeDate } from "@/util/datetime.ts"
 import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
-import { getDisplayname, getRelatesTo, getThreadRoot, isEventID, isThread } from "@/util/validation.ts"
+import {
+	getDisplayname,
+	getEventThreadRoot,
+	getRelatesTo,
+	getThreadRoot,
+	isEventID,
+	isThread,
+} from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { EventFullMenu, EventHoverMenu, MenuPositioner } from "../menu"
@@ -53,6 +60,7 @@ export interface TimelineEventProps {
 	smallReplies?: boolean
 	smallThreads?: boolean
 	viewType: TimelineEventViewType
+	receiptFlattening?: EventID[]
 }
 
 interface EventReactionsProps {
@@ -102,7 +110,7 @@ const EventURLPreviews = ({ event, room }: {
 }
 
 const TimelineEvent = ({
-	evt, prevEvt, disableMenu, smallReplies, smallThreads, viewType,
+	evt, prevEvt, disableMenu, smallReplies, smallThreads, viewType, receiptFlattening,
 }: TimelineEventProps) => {
 	const roomCtx = useRoomContext()
 	const client = use(ClientContext)!
@@ -295,6 +303,8 @@ const TimelineEvent = ({
 		&& prevEvt.timestamp + 15 * 60 * 1000 > evt.timestamp
 		&& dateSeparator === null
 		&& !replyAboveMessage
+		// Thread messages are collapsed into their own row in the main timeline
+		&& !(viewType === "timeline" && getEventThreadRoot(prevEvt))
 		&& !isSmallEvent(getBodyType(prevEvt, displayAsRedacted(prevEvt, memberEvt, roomCtx.store)))
 		&& prevPerMessageSender?.id === perMessageSender?.id
 	) {
@@ -403,7 +413,7 @@ const TimelineEvent = ({
 		{!evt.event_id.startsWith("~")
 			&& roomCtx.store.preferences.display_read_receipts
 			&& viewType === "timeline"
-			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={evt.receipt_flattening} /> : null}
+			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={receiptFlattening} /> : null}
 		{evt.sender === client.userID && evt.transaction_id && viewType !== "edit-history"
 			? <EventSendStatus evt={evt}/> : null}
 	</div>

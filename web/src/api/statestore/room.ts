@@ -50,6 +50,7 @@ import FakeCommands from "../types/fakecommands.ts"
 import StandardCommands from "../types/stdcommands.json"
 import type StateCache from "./cache.ts"
 import type { StateStore } from "./main.ts"
+import { ThreadReadState } from "./threadread.ts"
 
 function arraysAreEqual<T>(arr1?: T[], arr2?: T[]): boolean {
 	if (!arr1 || !arr2) {
@@ -195,6 +196,7 @@ export class RoomStateStore {
 	paginating = false
 	paginationRequestedForRow = -1
 	readUpToRow = -1
+	readonly threadRead = new ThreadReadState()
 	hasMoreHistory = true
 	activeWidgets = new Set<string>()
 	hidden = false

@@ -147,7 +147,7 @@ export const preferences = {
 	}),
 	small_threads: new Preference<boolean>({
 		displayName: "Compact thread messages",
-		description: "Whether thread messages should only be shown as a single line in the main timeline.",
+		description: "Whether thread messages should be shown as a single line when viewing a message in context.",
 		allowedContexts: anyContext,
 		defaultValue: true,
 	}),
