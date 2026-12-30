@@ -155,6 +155,54 @@ describe("ThreadReadState", () => {
 		})
 	})
 
+	describe("pending events", () => {
+		// A message that is still sending, or failed to send, has a row above every real timeline row
+		const pending = () => {
+			const timestamp = 1700000000000 + 2500
+			return evt(900, {
+				sender: ME,
+				unread_type: UnreadType.None,
+				pending: true,
+				event_id: "~txn",
+				transaction_id: "txn",
+				timestamp,
+				timeline_rowid: 1e15 + timestamp,
+			})
+		}
+
+		test("my pending reply does not hide a later reply by someone else", () => {
+			const replies = [evt(1), evt(2)]
+			state.init(replies, 0)
+			expect(state.unreadCount("$root", [...replies, evt(3), pending()], ME)).toBe(1)
+		})
+
+		test("marking a thread with a pending reply read leaves later replies unread", () => {
+			const replies = [evt(1), evt(2)]
+			state.init(replies, 0)
+			state.markRead("$root", [...replies, pending()])
+			expect(state.unreadCount("$root", [...replies, evt(3), pending()], ME)).toBe(1)
+		})
+
+		test("do not move the baseline of a read room", () => {
+			const replies = [evt(1), evt(2)]
+			state.init([...replies, pending()], 0)
+			expect(state.unreadCount("$root", [...replies, evt(3)], ME)).toBe(1)
+		})
+
+		test("do not use up the room unread count", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init([...replies, { ...pending(), unread_type: UnreadType.Normal }], 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+
+		test("alone do not count as a first timeline", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init([pending(), null], 0)
+			state.init(replies, 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+	})
+
 	describe("pagination", () => {
 		// Paginated history is inserted later (higher rowid) but sits earlier in the timeline (lower timeline_rowid)
 		const older = () => [
@@ -166,6 +214,12 @@ describe("ThreadReadState", () => {
 			const replies = [evt(100), evt(101)]
 			state.init(replies, 1)
 			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(1)
+		})
+
+		test("keeps older replies read when the unread count exceeded the loaded timeline", () => {
+			const replies = [evt(100), evt(101)]
+			state.init(replies, 50)
+			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(2)
 		})
 
 		test("keeps older replies read when the room had no unread messages", () => {
