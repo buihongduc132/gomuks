@@ -13,6 +13,7 @@
 - `gomuks-dev` (:29325) runs a no-web build; not a target.
 - Counts are exact without backend help: the loaded timeline is contiguous to "now", so when the root is loaded every later reply is loaded. Root not loaded → count is partial and is worded "recent".
 - Upstream added backend `thread_count` on 2026-12-29 (DB v34) without UI. Not used: needs a DB migration + 180-commit merge for the same visible result.
+- Live account, last 60,000 events: edits and reactions are drawn as hidden-event rows (`show_hidden_events` is on by default) and 99% of the edits target thread replies (#slack-board: 5,564 of 6,686 events). 28,672 of 29,870 redactions target reactions on thread replies. Collapsing only the replies would leave these rows flat.
 
 ## Contract (final signatures)
 | File | Symbol |
@@ -21,11 +22,13 @@
 | EXTEND `web/src/util/datetime.ts` | `export const isSameDay = (a: Date, b: Date): boolean` (local date) |
 | EXTEND `web/src/util/validation.ts` | `export function getEventThreadRoot(evt?: MemDBEvent \| null): EventID \| undefined` — content relation, else `relation_type === "m.thread"` + `relates_to` (survives redaction) |
 | ADD `web/src/ui/timeline/threads.ts` | `export interface CollapsedThread { root: EventID; replies: MemDBEvent[]; rootVisible: boolean }` · `export function collectThreads(entries: (MemDBEvent \| null)[], isHidden: (evt: MemDBEvent) => boolean): Map<EventID, CollapsedThread>` |
-| ADD `web/src/api/statestore/threadread.ts` | `export class ThreadReadState { init(timeline: (MemDBEvent \| null)[], unreadMessages: number): void; unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number; markRead(root: EventID, replies: MemDBEvent[]): void }` |
+| ADD `web/src/api/statestore/threadread.ts` | `export class ThreadReadState { init(timeline: (MemDBEvent \| null)[], unreadMessages: number, hasMoreHistory?: boolean): void; unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number; markRead(root: EventID, replies: MemDBEvent[]): void }` |
 | EXTEND `web/src/api/statestore/room.ts` | `readonly threadRead = new ThreadReadState()` on `RoomStateStore` |
 | MOVE → `web/src/ui/timeline/DateSeparator.tsx` (from `TimelineEvent.tsx`) | `const DateSeparator = ({ date }: { date: Date })` |
 | ADD `web/src/ui/timeline/ThreadSummary.tsx` + `.css` | `const ThreadSummary = ({ thread, prevEvt, isOpen }: { thread: CollapsedThread; prevEvt: MemDBEvent \| null; isOpen: boolean })` (default export) |
 | EXTEND `web/src/ui/timeline/timelineutil.tsx` | `renderTimelineList(viewType, timeline, prefs, { prevEventOverride?, openThread?: EventID })` |
+| EXTEND `web/src/ui/timeline/ThreadView.tsx` | also draws the pending events of its thread |
+| EXTEND `web/src/api/statestore/room.ts::isInThread` | uses `getEventThreadRoot`, so a redaction reaches an open panel |
 | EXTEND `web/src/ui/util/jumpToEvent.tsx` | shared fallback used by `jumpToEvent` + `jumpToEventInView` |
 | MOVE → `web/src/ui/composer/composertargets.ts` (from the key handler of `MessageComposer.tsx`) | `findReplyTarget(room: RoomStateStore, from: MemDBEvent \| null, direction: -1 \| 1, threadRoot?: EventID): MemDBEvent \| null` · `findEditTarget(…same…)` |
 | FIX `web/src/api/statestore/hooks.ts::useReadReceipts` | signature unchanged: recomputes when `extraEvents` changes, subscribes to `receiptSubs` (was `eventSubs`) for the extra events |
@@ -34,15 +37,17 @@
 ### Behaviour the signatures do not fix
 - `collectThreads`: keeps entry order; drops null, hidden and redacted replies; `rootVisible` = root is in `entries`, not hidden and not itself a thread reply; a thread with 0 kept replies is absent.
 - `renderTimelineList`, `viewType === "timeline"` only: a thread reply draws nothing. Receipts of every undrawn event (hidden or thread reply) flatten into the previous event that is drawn as a `TimelineEvent`, never into a summary row; the array is replaced only when its content changes. Root visible → `ThreadSummary` directly after the root's `TimelineEvent`. Root not visible → `ThreadSummary` at the first loaded reply, and that reply becomes `prevEvt`. All other view types are unchanged.
+- Activity in threads ("timeline" view only): a hidden-type event (edit, reaction, redaction) that targets another event (`relates_to`, or `content.redacts`) is drawn only when its target is drawn as a `TimelineEvent` earlier in the same list. So activity on a thread reply, on activity of a thread reply, or on an event that is not loaded is not drawn. Activity on a drawn message and hidden events without a target (state events) are unchanged.
+- `ThreadView`: after its loaded messages it draws the room's pending events (sending or failed) of this thread that are not in its list yet; `lastThreadEventID` never becomes a pending event.
 - Redacted reply: not drawn in the main timeline, not in `replies`. Redacted root: if `show_redacted_events` draws it, the summary sits under it as usual; if the setting hides it, the thread is partial.
 - `TimelineEvent`: a message whose `prevEvt` is a thread reply in the "timeline" view never merges as `same-sender`.
-- `ThreadReadState.init` is called by `TimelineView` while rendering, before its effect marks the room read. It acts once, on the first timeline with a sent event: walks from the newest event over `unread_type & Normal` events until `unreadMessages` are counted; everything older is read, incl. events that later pagination loads. Pending events (`evt.pending`, row = 1e15 + timestamp) are ignored in every row comparison. `unreadCount` = replies not by me, newer than max(baseline, marked row, my last reply in the thread). `markRead` stores the newest reply row, never moves backwards.
+- `ThreadReadState.init` is called by `TimelineView` while rendering, before its effect marks the room read. The first call with a sent event keeps `unreadMessages` and the newest row N. Each call walks from the newest event and counts `unread_type & Normal` events at or below N until `unreadMessages` are counted; everything older is read, incl. events that later pagination loads. While fewer are loaded, every loaded event is unread and the next call counts again; it stops for good when all are counted or `hasMoreHistory` is false (default true). Pending events (`evt.pending`, row = 1e15 + timestamp) are ignored in every row comparison. `unreadCount` = replies not by me, newer than max(baseline, marked row, my last reply in the thread). `markRead` stores the newest reply row, never moves backwards.
 - `ThreadSummary` participants: avatars (`<img>`) of the first 3 distinct senders in reply order; a per-message profile id counts as its own sender [U3].
 - `n replies` counts every kept reply, incl. sending and failed ones. `n failed` counts `send_error` set and not `"not sent"` ("not sent" = still sending, `pkg/hicli/send.go:420`).
 - "just now" = younger than 1 minute.
 - `ThreadSummary`: panel button calls `mainScreen.setRightPanel({ type: "thread", threadRoot })` (same call twice closes, existing behaviour). Peek renders `renderTimelineList("thread", replies, prefs)` in place. Panel open or peek open → `markRead`, badge hidden. Relative time refreshes every minute. Root not visible → quoted root (`ReplyIDBody`) above the row, with the date separator above it when the day differs from `prevEvt` or when it is the first item (same rule as a message).
-- Jump fallback: known event is a thread reply and its panel is not open → open the panel, then highlight the event inside `div.thread-view` after 500 ms (existing retry pattern); not there (older than the loaded page) → context modal. Every other case → context modal, as today.
-- Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root. Prev from nothing = newest in scope. No target: prev leaves the state, next clears it.
+- Jump fallback: known event is a thread reply and its panel is not open → open the panel, then highlight the event inside `div.thread-view` after 500 ms (existing retry pattern); not there (older than the loaded page) or no `div.thread-view` → context modal. Every other case → context modal, as today.
+- Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root. Prev from nothing = newest in scope. No target: prev leaves the state, next clears it. Next from a message that is not in the loaded timeline keeps that message.
 
 ## UI plan
 1. **Main focus:** the room timeline reads as a channel without thread noise [U2].
@@ -82,17 +87,18 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 - [ ] **T4 Jump** [U2] — `jumpToEvent.tsx`. Tests: extend `jumpToEvent.test.tsx`.
 - [ ] **T4b Composer targets** [U2] — `composertargets.ts` + 4 call sites in `MessageComposer.tsx` (1088 lines, must shrink). Without it the reply and edit keys select collapsed replies and the message leaves the channel. Tests: `composertargets.test.ts`.
 - [ ] **T4c Receipts of undrawn events update live** [U2] — `useReadReceipts`, `flattenReceipts`. Collapsing sends far more receipts through this path; before, a reader's avatar vanished until a remount. Tests: extend `hooks.test.tsx`, `timelineutil.test.tsx`.
+- [ ] **T4d Findings of the live preview + plan review** [U2] — `findHiddenEvents` in `timelineutil.tsx`, pending events in `ThreadView.tsx`, `isInThread`, late unread baseline. Tests: `timelineutil.test.tsx`, `threadread.test.ts`, `composertargets.test.ts`, `room.test.ts`, `ThreadView.test.tsx`.
 - [ ] **T5 Local gate + merge** [U6] — full vitest, `tsc -b --noEmit`, eslint on touched files, all in pueue `gomuks:web-test`; merge to `main`, re-run on `main`, push.
 - [ ] **T6 Back-port + deploy** [U6]
-  1. Fork branch `backport/v0.2607-slack-threads` = tag `v0.2607.0` + commit "prod patches" (the 5 patches the build script applies) + the feature: `git diff <base>..<feature> -- web/src` without tests and without `EncryptionSettings.tsx`, applied `--3way`; conflicts solved by hand.
-  2. Gate on that tree: `tsc -b`, the feature's test files copied in and run, production `vite build`, then D1–D4, D9–D11 in abw against the live backend through a local proxy (mark-read calls blocked).
+  1. Fork branch `backport/v0.2607-slack-threads` = tag `v0.2607.0` + commit "prod patches" (the 5 patches the build script applies) + the feature: `git diff <base>..<feature> -- web/src` without tests, applied `--3way`; conflicts solved by hand; `EncryptionSettings.tsx` imports `reltime.ts` there too. Push the branch and keep it: the vendor patch names its SHAs.
+  2. Gate on that tree: `tsc -b`, the feature's test files + `vitest.config.ts` + `jsdom` copied into that tree and run (not part of the patch), production `vite build`, then D1–D4, D9–D11 in abw against the live backend through a local proxy (mark-read calls blocked).
   3. Generated patch: `git diff <prod patches>..<feature commit> -- web/src` → `chat-stack/vendor-patches/gomuks-web-slack-threads.patch`; header names both SHAs and this command. EXTEND the patch list in `scripts/build-gomuks-patched.sh`, EXTEND `flow/requirements/gomuks.md`. PR → merge.
   4. `scripts/deploy-gomuks-binary.sh` from a clean `chat-stack` worktree at `origin/main`.
 - [ ] **T7 Proof** [U8] — abw on `http://100.114.135.99:48311`, checks D1–D5 and D9–D11, screenshots to the Slack thread.
 - [ ] **T8 Clean** [U7] — remove both worktrees, the temporary clone and the merged branches.
 
 ## DoD
-- D1 [U2] live room: no thread reply is drawn flat in the main timeline; one row per thread, count equals the replies in the panel for a thread whose root is loaded.
+- D1 [U2] live room: no thread reply is drawn flat in the main timeline; one row per thread, no edit, reaction or redaction row of a thread is drawn; for a thread whose root is loaded, the count equals the replies in the panel after all its history is loaded.
 - D2 [U2] click the row → right panel shows that thread; click again or × → closes.
 - D3 [U3] `Peek inline` shows the replies in place; `Collapse` hides them; the panel is not touched.
 - D4 [U2] a reply to a thread whose root is not loaded is still reachable from the main timeline.
@@ -120,7 +126,14 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | jump to a collapsed reply (notification, quote, pin) | panel opens, event highlighted | D10 | T4 test + live |
 | jump to a reply older than the panel page, or panel already open | context modal | D10 | T4 test |
 | receipt moves from a message to a collapsed reply | avatar stays on the previous drawn message | D1 | T4c test |
-| redacted reply | not drawn flat, not counted | D1 | T2 test |
+| redacted reply | not drawn flat, not counted; an open panel shows it as redacted | D1 | T2, T4d test |
+| bot edits its thread reply 50 times | no row | D1 | T4d test + live |
+| reaction on a thread reply added and removed | no row | D1 | T4d test |
+| edit / reaction on a drawn message | row unchanged | D1 | T4d test |
+| page holds only edits and replies of threads | auto-pagination fills the view | D4 | live, timed |
+| reply sent from the panel is still sending or fails | shown in the panel with its error | D2 | T4d test |
+| 10 unread, only 2 loaded at first | all 10 stay unread after pagination | D9 | T4d test |
+| next-reply key with a reply target that is not loaded | target kept | D11 | T4d test |
 | thread of a thread / two threads pointing at each other | no loop, both get a row | D1 | T2 test |
 | day changes at a partial row | one date separator, correct day | D4 | T3 test |
 | new reply while the panel is closed / open | `1 new` / no badge | D9 | T2, T3 test + live |
@@ -138,12 +151,14 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | `div.timeline-list > div.date-separator` | `StylePreferences.tsx:97` | T1: class and parent kept |
 | `editTargets` (4 hits), reply-select on `room.timeline` (6 hits) | `MessageComposer.tsx:476-521`; same block in the live `vim-keys` patch | T4b |
 | `receipt_flattening` | `timelineutil`, `TimelineEvent`, `hitypes.ts:157` | T4c |
+| `isInThread` | `room.ts` ×2 (thread listener append / overwrite) | T4d |
 | `useReadReceipts` | `ReadReceipts.tsx`, `hooks.test.tsx` (3 tests) | T4c |
 | `pickUnit` / `roundToUnit` / `formatLastSeen` | `EncryptionSettings.tsx` only | T1 |
 
 ## Capability ledger
 | capability | existing impl | N | survivor | retire item id |
 |---|---|---|---|---|
+| which thread an event is in | `room.ts::isInThread` (content only) + `getEventThreadRoot` | 2 | `validation.ts::getEventThreadRoot`; `isInThread` calls it | T4d |
 | show a thread in full | `ThreadView.tsx` in `RightPanel` | 1 | same (REUSE) | – |
 | draw thread replies in the main timeline | `small-thread-message` branch of `TimelineEvent` | 1 | `ThreadSummary` for "timeline"; the branch stays only for "context" | – |
 | relative time text | `EncryptionSettings.tsx::formatLastSeen` | 1 | `util/reltime.ts` (MOVE) | – |
@@ -200,3 +215,6 @@ Independent review of this revision (gotcha-coverage, tech-lead, cite-strip, no-
 | @V plan r1 | REJECTED @011f37a3, 8 gaps; all addressed in this revision |
 | RED | `6ea39d75` by a separate agent: 86 fail on missing behaviour, 1151 old tests pass (pueue 48178) |
 | GREEN on RED | pueue 48240: 1247/1248; the 1 failure is the first-item date separator, now fixed in the text above |
+| plan review @ca75f17f | REVISE: 2 MUST, 6 SHOULD; all 8 taken into this revision |
+| RED 2 | `7cbb2ddc`..`a6b5e783`, same RED agent: 1297 pass, 2 fail (jump without a thread view); GREEN: 1299/1299 (pueue 48677) |
+| live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
