@@ -27,3 +27,6 @@ export const newSafeDate = (val: number) => {
 	}
 	return date
 }
+export const isSameDay = (_a: Date, _b: Date): boolean => {
+	throw new Error("not implemented")
+}

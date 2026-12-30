@@ -62,6 +62,10 @@ export function getThreadRoot(rel: RelatesTo | undefined): EventID | undefined {
 	return rel?.rel_type === "m.thread" && isEventID(rel.event_id) ? rel.event_id : undefined
 }
 
+export function getEventThreadRoot(_evt?: MemDBEvent | null): EventID | undefined {
+	throw new Error("not implemented")
+}
+
 export function isThread(rel: RelatesTo | undefined): boolean {
 	return !!getThreadRoot(rel)
 }
