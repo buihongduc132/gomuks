@@ -60,7 +60,9 @@ func (gmx *Gomuks) HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 				logEvt = logEvt.Any(zerolog.ErrorFieldName, err)
 			}
 			logEvt.Msg("Panic in websocket handler")
-			callback()
+			if callback != nil {
+				callback()
+			}
 		}
 	}
 	defer recoverPanic("read loop", nil)
@@ -184,6 +186,10 @@ func (gmx *Gomuks) HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			select {
 			case cmd := <-evts:
+				if cmd == nil {
+					log.Warn().Msg("Event channel closed, stopping event loop")
+					return
+				}
 				_, err := writeCmdWithExtra(ctx, conn, fp, cmd, chanToSeq(evts))
 				if err != nil {
 					log.Err(err).Int64("req_id", cmd.RequestID).Msg("Failed to write outgoing event")

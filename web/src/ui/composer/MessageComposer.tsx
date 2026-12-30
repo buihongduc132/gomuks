@@ -433,7 +433,21 @@ const MessageComposer = () => {
 	}
 	const onComposerKeyDown = (evt: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		const inp = evt.currentTarget
-		const fullKey = keyToString(evt)
+		// vim-align: Ctrl+k/j = reply target up/down, Ctrl+[ = Escape, Alt+k = edit last message
+		const rawKey = keyToString(evt)
+		const vimKeyMap: Record<string, string> = {
+			"Ctrl+k": "Ctrl+ArrowUp",
+			"Ctrl+j": "Ctrl+ArrowDown",
+			"Ctrl+[": "Escape",
+			"Alt+k": "ArrowUp",
+		}
+		const vimAlias = vimKeyMap[rawKey]
+		const fullKey = vimAlias ?? rawKey
+		const forceReply = rawKey === "Ctrl+k" || rawKey === "Ctrl+j"
+		const forceEdit = rawKey === "Alt+k"
+		if (vimAlias) {
+			evt.preventDefault()
+		}
 		const sendKey = fullKey === "Enter" || fullKey === "Ctrl+Enter"
 			? (room.preferences.ctrl_enter_send ? "Ctrl+Enter" : "Enter")
 			: null
@@ -470,7 +484,7 @@ const MessageComposer = () => {
 				evt.preventDefault()
 				evt.stopPropagation()
 			}
-		} else if (fullKey === "ArrowUp" && inp.selectionStart === 0 && inp.selectionEnd === 0) {
+		} else if (fullKey === "ArrowUp" && (forceEdit || (inp.selectionStart === 0 && inp.selectionEnd === 0))) {
 			const currentlyEditing = editing
 				? room.editTargets.indexOf(editing.rowid)
 				: room.editTargets.length
@@ -491,7 +505,7 @@ const MessageComposer = () => {
 		} else if (editing && fullKey === "Escape") {
 			evt.stopPropagation()
 			roomCtx.setEditing(null)
-		} else if (!editing && fullKey === "Ctrl+ArrowUp" && room.preferences.ctrl_arrow_reply) {
+		} else if (!editing && fullKey === "Ctrl+ArrowUp" && (forceReply || room.preferences.ctrl_arrow_reply)) {
 			let replyToIdx = replyToEvt ? room.timeline.findIndex(item => item.event_rowid === replyToEvt.rowid) : -1
 			if (replyToIdx === -1) {
 				replyToIdx = room.timeline.length - 1
@@ -506,7 +520,7 @@ const MessageComposer = () => {
 				evt.preventDefault()
 			}
 		} else if (!editing && replyToEvt !== null) {
-			if (fullKey === "Ctrl+ArrowDown" && room.preferences.ctrl_arrow_reply) {
+			if (fullKey === "Ctrl+ArrowDown" && (forceReply || room.preferences.ctrl_arrow_reply)) {
 				const replyToIdx = room.timeline.findIndex(item => item.event_rowid === replyToEvt.rowid)
 				if (replyToIdx >= room.timeline.length - 1) {
 					roomCtx.setReplyTo(null)

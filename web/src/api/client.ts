@@ -185,6 +185,10 @@ export default class Client {
 	}
 
 	registerWebPush = (refresh = false) => {
+		if (!("serviceWorker" in navigator)) {
+			console.debug("Service workers unavailable (insecure context?) - skipping web push")
+			return
+		}
 		if (!this.store.localPreferenceCache.web_push) {
 			navigator.serviceWorker.getRegistration("pushmuks").then(reg => {
 				if (reg?.active?.scriptURL.endsWith("/pushmuks-sw.js")) {

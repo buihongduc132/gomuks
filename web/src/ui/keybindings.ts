@@ -34,6 +34,12 @@ export function keyToString(evt: React.KeyboardEvent | KeyboardEvent) {
 	return key
 }
 
+// vim-align: Ctrl+h / Ctrl+l = room list up / down (same as Alt+ArrowUp / Alt+ArrowDown)
+const vimKeyAlias: Record<string, string> = {
+	"Ctrl+h": "Alt+ArrowUp",
+	"Ctrl+l": "Alt+ArrowDown",
+}
+
 type KeyMap = Record<string, (evt: KeyboardEvent) => void>
 
 export default class Keybindings {
@@ -41,14 +47,7 @@ export default class Keybindings {
 	constructor(private store: StateStore, private context: MainScreenContextFields) {}
 
 	private keyDownMap: KeyMap = {
-		"Escape": () => {
-			if (this.context.currentRightPanel) {
-				this.context.closeRightPanel()
-			} else {
-				this.context.clearActiveRoom()
-			}
-		},
-		"Ctrl+k": () => document.getElementById("room-search")?.focus(),
+		"Ctrl+p": () => document.getElementById("room-search")?.focus(),
 		"Alt+ArrowUp": () => {
 			if (!this.activeRoom) {
 				return
@@ -89,7 +88,8 @@ export default class Keybindings {
 	}
 
 	onKeyDown = (evt: KeyboardEvent) => {
-		const key = keyToString(evt)
+		const rawKey = keyToString(evt)
+		const key = vimKeyAlias[rawKey] ?? rawKey
 		const handler = this.keyDownMap[key]
 		if (handler !== undefined) {
 			evt.preventDefault()
