@@ -159,6 +159,14 @@ Moves above (`reltime.ts`, `DateSeparator.tsx`) land first as a `refactor:` comm
 - Patch does not apply to `v0.2607.0` → build stops before the symlink swap; live binary untouched.
 - Bad live result → `ln -sfn <manifest.previous> ~/.local/bin/gomuks-daemon && systemctl --user restart gomuks-daemon` (documented rollback).
 
+## Plan checks (this revision)
+| check | result |
+|---|---|
+| no-dodge | No flag, no skip, no env-only path. The flat branch of `TimelineEvent` is not a kept bad path: only the "context" view (jump target view) draws it, where every message must be visible. The back-port patch is the existing deploy route of the live UI, generated from the merged fork commit; the fork stays the only place the feature is edited. |
+| gotcha-coverage | Traced from code: receipts of undrawn events, `prevEvt` grouping, date separators, jump targets, initial page made only of replies, scroll pin, unread baseline, redaction, relation loops, toggle semantics of `setRightPanel`, narrow width. Each has a row in Cases. |
+| cite-strip | Cut: on/off setting, backend thread counts, `get_threads` list, per-thread server receipts, animation, highlight colour tokens. Kept items all map in "Gold plating audit". |
+| single-authority | `sa_lint.py --strict` rc 0 |
+
 ## Assumptions
 - [A1] Question R2 of the brainstorm (keep an inline toggle?) got no direct answer; [U3] picks a variant that is always collapsed, so no toggle is added.
 
