@@ -22,7 +22,7 @@ import {
 	useRoomMember,
 } from "@/api/statestore"
 import { MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
-import { formatDate, formatFullTime, formatShortTime, newSafeDate } from "@/util/datetime.ts"
+import { formatFullTime, formatShortTime, isSameDay, newSafeDate } from "@/util/datetime.ts"
 import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
 import { getDisplayname, getRelatesTo, getThreadRoot, isEventID, isThread } from "@/util/validation.ts"
@@ -34,6 +34,7 @@ import { useRoomContext } from "../roomview/roomcontext.ts"
 import URLPreview from "../urlpreview/URLPreview.tsx"
 import { jumpToEventInView } from "../util/jumpToEvent.tsx"
 import { useHorizontalSwipe } from "../util/swipe.ts"
+import DateSeparator from "./DateSeparator.tsx"
 import ReadReceipts from "./ReadReceipts.tsx"
 import { ReplyBody, ReplyIDBody } from "./ReplyBody.tsx"
 import { ContentErrorBoundary, HiddenEvent, getBodyType, getPerMessageProfile, isSmallEvent } from "./content"
@@ -253,19 +254,8 @@ const TimelineEvent = ({
 	const showInitialDateSeparator = viewType === "timeline" || viewType === "thread"
 		|| viewType === "context" || viewType === "notifications"
 	const prevEvtDate = prevEvt ? newSafeDate(prevEvt.timestamp) : null
-	if (
-		(showInitialDateSeparator && !prevEvt)
-		|| (prevEvtDate && (
-			eventTS.getDate() !== prevEvtDate.getDate() ||
-			eventTS.getMonth() !== prevEvtDate.getMonth() ||
-			eventTS.getFullYear() !== prevEvtDate.getFullYear()
-		))
-	) {
-		dateSeparator = <div className="date-separator">
-			<hr role="none"/>
-			{formatDate(eventTS)}
-			<hr role="none"/>
-		</div>
+	if ((showInitialDateSeparator && !prevEvt) || (prevEvtDate && !isSameDay(eventTS, prevEvtDate))) {
+		dateSeparator = <DateSeparator date={eventTS}/>
 	}
 	const isSmallBodyType = isSmallEvent(BodyType)
 	let replyAboveMessage: JSX.Element | null = null

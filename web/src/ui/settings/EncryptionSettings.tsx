@@ -18,64 +18,12 @@ import { GridLoader } from "react-spinners"
 import { RoomStateStore } from "@/api/statestore"
 import { DeviceID, GetOwnDevicesResponse, OwnDevice, ProfileDevice } from "@/api/types"
 import { formatFullTime } from "@/util/datetime.ts"
+import { formatTimeSince } from "@/util/reltime.ts"
 import ClientContext from "../ClientContext.ts"
 import KeyExportView from "./KeyExportView.tsx"
 import EncryptedOffIcon from "@/icons/encrypted-off.svg?react"
 import EncryptedQuestionIcon from "@/icons/encrypted-question.svg?react"
 import EncryptedIcon from "@/icons/encrypted.svg?react"
-
-const deltaFormatter = new Intl.RelativeTimeFormat("en-GB")
-
-const MINUTE = 60 * 1000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-const WEEK = 7 * DAY
-const MONTH = 30 * DAY
-const YEAR = 365 * DAY
-
-function pickUnit(x: number): Intl.RelativeTimeFormatUnit {
-	x = Math.abs(x)
-	if (x < MINUTE) {
-		return "second"
-	} else if (x < HOUR) {
-		return "minute"
-	} else if (x < DAY) {
-		return "hour"
-	} else if (x < WEEK) {
-		return "day"
-	} else if (x < MONTH) {
-		return "week"
-	} else if (x < YEAR) {
-		return "month"
-	}
-	return "year"
-}
-
-function roundToUnit(x: number, unit: Intl.RelativeTimeFormatUnit) {
-	switch (unit) {
-	case "second":
-		return Math.round(x / 1000)
-	case "minute":
-		return Math.round(x / MINUTE)
-	case "hour":
-		return Math.round(x / HOUR)
-	case "day":
-		return Math.round(x / DAY)
-	case "week":
-		return Math.round(x / WEEK)
-	case "month":
-		return Math.round(x / MONTH)
-	case "year":
-		return Math.round(x / YEAR)
-	default:
-		throw new Error(`Unknown unit: ${unit}`)
-	}
-}
-
-function formatLastSeen(sinceLastSeen: number): string {
-	const unit = pickUnit(sinceLastSeen)
-	return deltaFormatter.format(-roundToUnit(sinceLastSeen, unit), unit)
-}
 
 interface DeviceInfoProps {
 	dev: OwnDevice
@@ -103,7 +51,7 @@ const DeviceInfo = ({ dev, enc, isCurrent }: DeviceInfoProps) => {
 			{isCurrent ? <span className="last-seen" title={formatFullTime(lastSeen)}>
 				· Current device
 			</span> : dev.last_seen_ts > 0 ? <span className="last-seen" title={formatFullTime(lastSeen)}>
-				· Last seen {formatLastSeen(sinceLastSeen)}
+				· Last seen {formatTimeSince(sinceLastSeen)}
 			</span> : <span className="last-seen">
 				· Never seen online
 			</span>}

@@ -13,12 +13,16 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import { formatDate } from "@/util/datetime.ts"
+
 interface DateSeparatorProps {
 	date: Date
 }
 
-const DateSeparator = (_props: DateSeparatorProps) => {
-	throw new Error("not implemented")
-}
+const DateSeparator = ({ date }: DateSeparatorProps) => <div className="date-separator">
+	<hr role="none"/>
+	{formatDate(date)}
+	<hr role="none"/>
+</div>
 
 export default DateSeparator
