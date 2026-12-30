@@ -149,7 +149,9 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | relative time text | `EncryptionSettings.tsx::formatLastSeen` | 1 | `util/reltime.ts` (MOVE) | – |
 | date separator | `TimelineEvent.tsx` inline JSX | 1 | `DateSeparator.tsx` (MOVE) | – |
 | pick a reply / edit target by key | `MessageComposer.tsx` inline ×4 | 1 | `composertargets.ts` (MOVE) | – |
-| build of the live web UI | `chat-stack/scripts/build-gomuks-patched.sh` (tag + patches) | 1 | same (EXTEND: 6th patch, generated from the fork branch) | the patch retires when chat-stack moves its pin to a release that contains the fork feature |
+| build of the live web UI | `chat-stack/scripts/build-gomuks-patched.sh` (tag + patches) | 1 | same (EXTEND: 6th patch, generated from the fork branch) | – |
+
+The patch is dropped when `chat-stack` moves its tag to a release that contains the fork feature; until then it is generated output, not edited by hand.
 
 ## Family table
 | family | N seen | evidence |
