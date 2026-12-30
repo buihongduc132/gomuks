@@ -262,6 +262,54 @@ describe("jump to a collapsed thread reply", () => {
 			expect(window.openNestableModal).not.toHaveBeenCalled()
 		})
 
+		test("opens no context modal when the thread view has the reply", () => {
+			jump("$reply")
+			vi.advanceTimersByTime(5000)
+			expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+			expect(window.openNestableModal).not.toHaveBeenCalled()
+		})
+
+		test("uses the context modal when the thread view does not have the reply after 500 ms", () => {
+			setRightPanel.mockImplementation(() => {
+				const threadView = document.createElement("div")
+				threadView.className = "thread-view"
+				threadView.appendChild(makeEventElement("$newer"))
+				document.body.append(threadView)
+			})
+			jump("$reply")
+			vi.advanceTimersByTime(499)
+			expect(window.openNestableModal).not.toHaveBeenCalled()
+			vi.advanceTimersByTime(1)
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+			expect(window.openNestableModal).toHaveBeenCalledWith({ type: "eventContext", evtID: "$reply" })
+		})
+
+		test("ignores a copy of the reply outside the thread view", () => {
+			let outside: HTMLElement
+			setRightPanel.mockImplementation(() => {
+				outside = makeEventElement("$reply")
+				const threadView = document.createElement("div")
+				threadView.className = "thread-view"
+				document.body.append(outside, threadView)
+			})
+			jump("$reply")
+			vi.advanceTimersByTime(500)
+			expect(outside!.classList.contains("jump-highlight")).toBe(false)
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+		})
+
+		test("uses the context modal when no thread view was rendered", () => {
+			let outside: HTMLElement
+			setRightPanel.mockImplementation(() => {
+				outside = makeEventElement("$reply")
+				document.body.append(outside)
+			})
+			jump("$reply")
+			vi.advanceTimersByTime(500)
+			expect(outside!.classList.contains("jump-highlight")).toBe(false)
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+		})
+
 		test("opens the panel when it shows another thread", () => {
 			panel.currentRightPanel = { type: "thread", threadRoot: "$elsewhere" }
 			jump("$reply")
