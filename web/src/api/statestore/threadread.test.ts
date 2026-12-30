@@ -1,0 +1,177 @@
+// gomuks - A Matrix client written in Go.
+// Copyright (C) 2026 Tulir Asokan
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import { beforeEach, describe, expect, test } from "vitest"
+import { MemDBEvent, UnreadType } from "../types"
+import { ThreadReadState } from "./threadread.ts"
+
+const ME = "@me:example.com"
+const OTHER = "@other:example.com"
+
+function evt(row: number, overrides: Partial<MemDBEvent> = {}): MemDBEvent {
+	return {
+		mem: true,
+		pending: false,
+		rowid: row,
+		timeline_rowid: row,
+		room_id: "!room:example.com",
+		event_id: `$evt${row}`,
+		sender: OTHER,
+		type: "m.room.message",
+		timestamp: 1700000000000 + row * 1000,
+		content: { msgtype: "m.text", body: "hello" },
+		unsigned: {},
+		unread_type: UnreadType.Normal,
+		...overrides,
+	}
+}
+
+const mine = (row: number) => evt(row, { sender: ME, unread_type: UnreadType.None })
+
+describe("ThreadReadState", () => {
+	let state: ThreadReadState
+
+	beforeEach(() => {
+		state = new ThreadReadState()
+	})
+
+	describe("baseline", () => {
+		test("counts only the newest replies covered by the room unread count", () => {
+			const replies = [evt(1), evt(2), evt(3), evt(4), evt(5)]
+			state.init(replies, 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+
+		test("walks over events with the Normal bit only", () => {
+			const replies = [
+				evt(1),
+				evt(2),
+				evt(5, { unread_type: UnreadType.Normal | UnreadType.Notify | UnreadType.Highlight }),
+			]
+			const stateEvent = evt(3, { type: "m.room.topic", unread_type: UnreadType.None })
+			state.init([replies[0], replies[1], stateEvent, mine(4), replies[2]], 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+
+		test("spends the room unread count on newer messages outside the thread", () => {
+			const replies = [evt(1), evt(2)]
+			state.init([...replies, evt(3), evt(4)], 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+		})
+
+		test("skips null timeline entries", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init([null, replies[0], replies[1], null, replies[2], null], 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+
+		test("treats every loaded reply as unread when the unread count exceeds the timeline", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init(replies, 50)
+			expect(state.unreadCount("$root", replies, ME)).toBe(3)
+		})
+
+		test("shows nothing unread in a room with 0 unread, then counts a new reply", () => {
+			const replies = [evt(1), evt(2)]
+			state.init(replies, 0)
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+			expect(state.unreadCount("$root", [...replies, evt(10)], ME)).toBe(1)
+		})
+
+		test("is set once", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init(replies, 1)
+			state.init(replies, 3)
+			expect(state.unreadCount("$root", replies, ME)).toBe(1)
+		})
+
+		test("waits for a non-empty timeline", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init([], 0)
+			state.init(replies, 2)
+			expect(state.unreadCount("$root", replies, ME)).toBe(2)
+		})
+	})
+
+	describe("own replies", () => {
+		test("are not counted", () => {
+			const replies = [mine(1), mine(2)]
+			state.init([evt(0, { unread_type: UnreadType.None })], 0)
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+		})
+
+		test("mark everything before them in the thread as read", () => {
+			const replies = [evt(1), evt(2), mine(3), evt(4)]
+			state.init(replies, 3)
+			expect(state.unreadCount("$root", replies, ME)).toBe(1)
+		})
+
+		test("do not mark another thread as read", () => {
+			const first = [evt(1), mine(4)]
+			const second = [evt(2), evt(3)]
+			state.init([first[0], ...second, first[1]], 3)
+			expect(state.unreadCount("$first", first, ME)).toBe(0)
+			expect(state.unreadCount("$second", second, ME)).toBe(2)
+		})
+	})
+
+	describe("markRead", () => {
+		test("clears the count until a newer reply arrives", () => {
+			const replies = [evt(1), evt(2)]
+			state.init(replies, 2)
+			state.markRead("$root", replies)
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+			expect(state.unreadCount("$root", [...replies, evt(3)], ME)).toBe(1)
+		})
+
+		test("affects only the marked thread", () => {
+			const first = [evt(1), evt(3)]
+			const second = [evt(2)]
+			state.init([first[0], second[0], first[1]], 3)
+			state.markRead("$first", first)
+			expect(state.unreadCount("$second", second, ME)).toBe(1)
+		})
+
+		test("never moves backwards", () => {
+			const replies = [evt(1), evt(2), evt(3)]
+			state.init(replies, 3)
+			state.markRead("$root", replies)
+			state.markRead("$root", replies.slice(0, 1))
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+			state.markRead("$root", [])
+			expect(state.unreadCount("$root", replies, ME)).toBe(0)
+		})
+	})
+
+	describe("pagination", () => {
+		// Paginated history is inserted later (higher rowid) but sits earlier in the timeline (lower timeline_rowid)
+		const older = () => [
+			evt(500, { timeline_rowid: 50, timestamp: 1700000000000 + 50 * 1000 }),
+			evt(501, { timeline_rowid: 51, timestamp: 1700000000000 + 51 * 1000 }),
+		]
+
+		test("keeps older replies read when the room had unread messages", () => {
+			const replies = [evt(100), evt(101)]
+			state.init(replies, 1)
+			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(1)
+		})
+
+		test("keeps older replies read when the room had no unread messages", () => {
+			const replies = [evt(100), evt(101)]
+			state.init(replies, 0)
+			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(0)
+		})
+	})
+})

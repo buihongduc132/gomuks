@@ -1,0 +1,203 @@
+// gomuks - A Matrix client written in Go.
+// Copyright (C) 2026 Tulir Asokan
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import { act, createElement } from "react"
+import { type Root, createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { EventID, MemDBEvent } from "@/api/types"
+import type { Preferences } from "@/api/types/preferences"
+import type { ThreadSummaryProps } from "./ThreadSummary.tsx"
+import type { TimelineEventProps, TimelineEventViewType } from "./TimelineEvent.tsx"
+import { renderTimelineList } from "./timelineutil.tsx"
+
+const rendered = vi.hoisted(() => ({
+	events: new Map<string, unknown>(),
+	summaries: new Map<string, unknown>(),
+}))
+
+vi.mock("./TimelineEvent.tsx", () => ({
+	default: (props: TimelineEventProps) => {
+		rendered.events.set(props.evt.event_id, props)
+		return <div data-item={`event ${props.evt.event_id}`}/>
+	},
+}))
+vi.mock("./ThreadSummary.tsx", () => ({
+	default: (props: ThreadSummaryProps) => {
+		rendered.summaries.set(props.thread.root, props)
+		return <div data-item={`summary ${props.thread.root}`}/>
+	},
+}))
+
+const eventProps = (id: EventID) => rendered.events.get(id) as TimelineEventProps
+const summaryProps = (root: EventID) => rendered.summaries.get(root) as ThreadSummaryProps
+
+let nextRow = 1
+
+function msg(id: EventID, overrides: Partial<MemDBEvent> = {}): MemDBEvent {
+	const row = nextRow++
+	return {
+		mem: true,
+		pending: false,
+		rowid: row,
+		timeline_rowid: row,
+		room_id: "!room:example.com",
+		event_id: id,
+		sender: "@other:example.com",
+		type: "m.room.message",
+		timestamp: 1700000000000 + row,
+		content: { msgtype: "m.text", body: id },
+		unsigned: {},
+		unread_type: 0,
+		...overrides,
+	}
+}
+
+function reply(id: EventID, root: EventID, overrides: Partial<MemDBEvent> = {}): MemDBEvent {
+	return msg(id, {
+		content: { msgtype: "m.text", body: id, "m.relates_to": { rel_type: "m.thread", event_id: root }},
+		relation_type: "m.thread",
+		relates_to: root,
+		...overrides,
+	})
+}
+
+const redacted = { content: {}, redacted_by: "$redaction" as EventID }
+
+const prefs = (overrides: Partial<Preferences> = {}) => ({
+	small_replies: false,
+	small_threads: true,
+	display_read_receipts: true,
+	show_membership_events: true,
+	show_profile_changes: true,
+	show_redacted_events: true,
+	show_hidden_events: false,
+	...overrides,
+}) as Preferences
+
+describe("renderTimelineList with threads", () => {
+	let container: HTMLDivElement
+	let root: Root
+
+	beforeEach(() => {
+		(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+		rendered.events.clear()
+		rendered.summaries.clear()
+		container = document.createElement("div")
+		document.body.appendChild(container)
+		root = createRoot(container)
+	})
+
+	afterEach(() => {
+		act(() => root.unmount())
+		container.remove()
+	})
+
+	function render(
+		timeline: (MemDBEvent | null)[],
+		viewType: TimelineEventViewType = "timeline",
+		preferences: Preferences = prefs(),
+		params?: { openThread?: EventID },
+	): string[] {
+		const list = renderTimelineList(viewType, timeline, preferences, params)
+		act(() => root.render(createElement("div", null, list)))
+		return [...container.querySelectorAll("[data-item]")].map(elem => elem.getAttribute("data-item")!)
+	}
+
+	test("draws one summary directly after a loaded root and no flat replies", () => {
+		const timeline = [msg("$root"), msg("$a"), reply("$r1", "$root"), null, reply("$r2", "$root"), msg("$b")]
+		expect(render(timeline)).toEqual(["event $root", "summary $root", "event $a", "event $b"])
+		expect(summaryProps("$root").thread.rootVisible).toBe(true)
+		expect(summaryProps("$root").thread.replies.map(evt => evt.event_id)).toEqual(["$r1", "$r2"])
+	})
+
+	test("draws the summary of an unloaded root at the first loaded reply", () => {
+		const first = reply("$r1", "$gone")
+		const before = msg("$a")
+		const timeline = [before, first, msg("$b"), reply("$r2", "$gone"), msg("$c")]
+		expect(render(timeline)).toEqual(["event $a", "summary $gone", "event $b", "event $c"])
+		expect(summaryProps("$gone").thread.rootVisible).toBe(false)
+		expect(summaryProps("$gone").thread.replies.map(evt => evt.event_id)).toEqual(["$r1", "$r2"])
+		expect(summaryProps("$gone").prevEvt).toBe(before)
+		expect(eventProps("$b").prevEvt).toBe(first)
+	})
+
+	test("hands the previous visible event past collapsed replies of a loaded root", () => {
+		const rootEvt = msg("$root")
+		render([rootEvt, reply("$r1", "$root"), reply("$r2", "$root"), msg("$a")])
+		expect(eventProps("$a").prevEvt).toBe(rootEvt)
+	})
+
+	test("flattens receipts of collapsed replies into the previous visible event", () => {
+		const rootEvt = msg("$root")
+		const other = msg("$a")
+		const timeline = [rootEvt, reply("$r1", "$root"), other, reply("$r2", "$root"), reply("$r3", "$root")]
+		render(timeline)
+		expect(rootEvt.receipt_flattening).toEqual(["$r1"])
+		expect(other.receipt_flattening).toEqual(["$r2", "$r3"])
+		render(timeline)
+		expect(rootEvt.receipt_flattening).toEqual(["$r1"])
+		expect(other.receipt_flattening).toEqual(["$r2", "$r3"])
+	})
+
+	test("draws one summary per thread", () => {
+		const timeline = [msg("$x"), msg("$y"), reply("$x1", "$x"), reply("$y1", "$y"), reply("$x2", "$x")]
+		expect(render(timeline)).toEqual(["event $x", "summary $x", "event $y", "summary $y"])
+	})
+
+	test("gives a thread of a thread its own row", () => {
+		const timeline = [msg("$a"), reply("$b", "$a"), reply("$c", "$b")]
+		expect(render(timeline)).toEqual(["event $a", "summary $a", "summary $b"])
+	})
+
+	test("gives a row to both of two threads that point at each other", () => {
+		expect(render([reply("$a", "$b"), reply("$b", "$a")])).toEqual(["summary $b", "summary $a"])
+	})
+
+	test("does not draw or count a redacted reply", () => {
+		const timeline = [msg("$root"), reply("$r1", "$root", redacted), reply("$r2", "$root")]
+		expect(render(timeline)).toEqual(["event $root", "summary $root"])
+		expect(summaryProps("$root").thread.replies.map(evt => evt.event_id)).toEqual(["$r2"])
+	})
+
+	test("draws no summary for a thread with only redacted replies", () => {
+		expect(render([msg("$root"), reply("$r1", "$root", redacted)])).toEqual(["event $root"])
+	})
+
+	test("treats a root hidden by preferences as not visible", () => {
+		const timeline = [msg("$root", redacted), reply("$r1", "$root")]
+		expect(render(timeline, "timeline", prefs({ show_redacted_events: false }))).toEqual(["summary $root"])
+		expect(summaryProps("$root").thread.rootVisible).toBe(false)
+	})
+
+	test("opens only the summary of the thread in the panel", () => {
+		const timeline = [msg("$x"), reply("$x1", "$x"), msg("$y"), reply("$y1", "$y")]
+		render(timeline, "timeline", prefs(), { openThread: "$y" })
+		expect(summaryProps("$x").isOpen).toBe(false)
+		expect(summaryProps("$y").isOpen).toBe(true)
+	})
+
+	test("opens no summary when no thread is in the panel", () => {
+		render([msg("$x"), reply("$x1", "$x")])
+		expect(summaryProps("$x").isOpen).toBe(false)
+	})
+
+	test.each<TimelineEventViewType>(["thread", "context", "pinned", "notifications"])(
+		"keeps replies flat in the %s view", viewType => {
+			const timeline = [msg("$root"), reply("$r1", "$root"), reply("$r2", "$gone")]
+			expect(render(timeline, viewType, prefs(), { openThread: "$root" }))
+				.toEqual(["event $root", "event $r1", "event $r2"])
+		},
+	)
+})
