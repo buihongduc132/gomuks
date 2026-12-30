@@ -61,6 +61,7 @@ import ErrorBoundary from "../util/ErrorBoundary.tsx"
 import type { AutocompleteQuery } from "./Autocompleter.tsx"
 import CommandInput from "./CommandInput.tsx"
 import { ComposerLocation, ComposerLocationValue, ComposerMedia } from "./ComposerMedia.tsx"
+import { findEditTarget, findReplyTarget } from "./composertargets.ts"
 import {
 	canAutocompleteCommand,
 	charToAutocompleteType,
@@ -485,20 +486,13 @@ const MessageComposer = () => {
 				evt.stopPropagation()
 			}
 		} else if (fullKey === "ArrowUp" && (forceEdit || (inp.selectionStart === 0 && inp.selectionEnd === 0))) {
-			const currentlyEditing = editing
-				? room.editTargets.indexOf(editing.rowid)
-				: room.editTargets.length
-			const prevEventToEditID = room.editTargets[currentlyEditing - 1]
-			const prevEventToEdit = prevEventToEditID ? room.eventsByRowID.get(prevEventToEditID) : undefined
+			const prevEventToEdit = findEditTarget(room, editing, -1, roomCtx.threadRoot)
 			if (prevEventToEdit) {
 				roomCtx.setEditing(prevEventToEdit)
 				evt.preventDefault()
 			}
 		} else if (editing && fullKey === "ArrowDown" && inp.selectionStart === state.text.length) {
-			const currentlyEditingIdx = room.editTargets.indexOf(editing.rowid)
-			const nextEventToEdit = currentlyEditingIdx
-				? room.eventsByRowID.get(room.editTargets[currentlyEditingIdx + 1]) : undefined
-			roomCtx.setEditing(nextEventToEdit ?? null)
+			roomCtx.setEditing(findEditTarget(room, editing, 1, roomCtx.threadRoot))
 			// This timeout is very hacky and probably doesn't work in every case
 			setTimeout(() => inp.setSelectionRange(0, 0), 0)
 			evt.preventDefault()
@@ -506,32 +500,15 @@ const MessageComposer = () => {
 			evt.stopPropagation()
 			roomCtx.setEditing(null)
 		} else if (!editing && fullKey === "Ctrl+ArrowUp" && (forceReply || room.preferences.ctrl_arrow_reply)) {
-			let replyToIdx = replyToEvt ? room.timeline.findIndex(item => item.event_rowid === replyToEvt.rowid) : -1
-			if (replyToIdx === -1) {
-				replyToIdx = room.timeline.length - 1
-			} else if (replyToIdx > 0) {
-				replyToIdx -= 1
-			} else {
-				return
-			}
-			const newReplyEvt = room.eventsByRowID.get(room.timeline[replyToIdx].event_rowid)
+			const newReplyEvt = findReplyTarget(room, replyToEvt, -1, roomCtx.threadRoot)
 			if (newReplyEvt) {
 				roomCtx.setReplyTo(newReplyEvt.event_id)
 				evt.preventDefault()
 			}
 		} else if (!editing && replyToEvt !== null) {
 			if (fullKey === "Ctrl+ArrowDown" && (forceReply || room.preferences.ctrl_arrow_reply)) {
-				const replyToIdx = room.timeline.findIndex(item => item.event_rowid === replyToEvt.rowid)
-				if (replyToIdx >= room.timeline.length - 1) {
-					roomCtx.setReplyTo(null)
-					evt.preventDefault()
-				} else if (replyToIdx >= 0) {
-					const newReplyEvt = room.eventsByRowID.get(room.timeline[replyToIdx + 1].event_rowid)
-					if (newReplyEvt) {
-						roomCtx.setReplyTo(newReplyEvt.event_id)
-						evt.preventDefault()
-					}
-				}
+				roomCtx.setReplyTo(findReplyTarget(room, replyToEvt, 1, roomCtx.threadRoot)?.event_id ?? null)
+				evt.preventDefault()
 			} else if (fullKey === "Escape") {
 				evt.stopPropagation()
 				roomCtx.setReplyTo(null)
