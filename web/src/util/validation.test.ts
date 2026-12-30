@@ -21,6 +21,7 @@ import {
 	ensureStringArray,
 	ensureTypedArray,
 	getDisplayname,
+	getEventThreadRoot,
 	getLegacyMSC1767Text,
 	getLocalpart,
 	getRelatesTo,
@@ -37,8 +38,8 @@ import {
 	lessNoisyEncodeURIComponent,
 	matrixToToMatrixURI,
 	onlyIfString,
-	parseMatrixURI,
 	parseMXC,
+	parseMatrixURI,
 	validated,
 } from "./validation"
 
@@ -185,19 +186,19 @@ describe("getRelatesTo", () => {
 
 	test("returns m.relates_to from content", () => {
 		const rel = { rel_type: "m.annotation", event_id: "$abc" }
-		const evt = { content: { "m.relates_to": rel } } as never
+		const evt = { content: { "m.relates_to": rel }} as never
 		expect(getRelatesTo(evt)).toBe(rel)
 	})
 
 	test("prefers orig_content over content", () => {
 		const origRel = { rel_type: "m.thread", event_id: "$orig" }
 		const rel = { rel_type: "m.annotation", event_id: "$new" }
-		const evt = { content: { "m.relates_to": rel }, orig_content: { "m.relates_to": origRel } } as never
+		const evt = { content: { "m.relates_to": rel }, orig_content: { "m.relates_to": origRel }} as never
 		expect(getRelatesTo(evt)).toBe(origRel)
 	})
 
 	test("returns undefined when no m.relates_to present", () => {
-		const evt = { content: {} } as never
+		const evt = { content: {}} as never
 		expect(getRelatesTo(evt)).toBeUndefined()
 	})
 })
@@ -221,6 +222,44 @@ describe("getThreadRoot / isThread", () => {
 	test("returns undefined for undefined relation", () => {
 		expect(getThreadRoot(undefined)).toBeUndefined()
 		expect(isThread(undefined)).toBe(false)
+	})
+})
+
+describe("getEventThreadRoot", () => {
+	const threadRel = { rel_type: "m.thread", event_id: "$root" }
+
+	test("reads the thread relation from content", () => {
+		expect(getEventThreadRoot({ content: { "m.relates_to": threadRel }} as never)).toBe("$root")
+	})
+
+	test("reads the thread relation from orig_content of an edited event", () => {
+		const evt = { content: { body: "edited" }, orig_content: { "m.relates_to": threadRel }} as never
+		expect(getEventThreadRoot(evt)).toBe("$root")
+	})
+
+	test("survives redaction through relation_type and relates_to", () => {
+		const evt = { content: {}, redacted_by: "$redaction", relation_type: "m.thread", relates_to: "$root" } as never
+		expect(getEventThreadRoot(evt)).toBe("$root")
+	})
+
+	test("returns undefined for other relations", () => {
+		const evt = {
+			content: { "m.relates_to": { rel_type: "m.annotation", event_id: "$root" }},
+			relation_type: "m.annotation",
+			relates_to: "$root",
+		} as never
+		expect(getEventThreadRoot(evt)).toBeUndefined()
+	})
+
+	test("returns undefined for a plain reply and for a plain message", () => {
+		const reply = { content: { "m.relates_to": { "m.in_reply_to": { event_id: "$root" }}}} as never
+		expect(getEventThreadRoot(reply)).toBeUndefined()
+		expect(getEventThreadRoot({ content: { body: "hi" }} as never)).toBeUndefined()
+	})
+
+	test("returns undefined for null and undefined", () => {
+		expect(getEventThreadRoot(null)).toBeUndefined()
+		expect(getEventThreadRoot(undefined)).toBeUndefined()
 	})
 })
 

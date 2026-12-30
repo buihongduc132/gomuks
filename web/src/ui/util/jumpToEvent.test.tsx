@@ -10,6 +10,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { RoomContextData } from "../roomview/roomcontext.ts"
+import { jumpToEvent, jumpToEventInView, jumpToVisibleEvent } from "./jumpToEvent"
 
 // Mock heavy deps
 vi.mock("../modal", () => ({
@@ -19,7 +21,7 @@ vi.mock("../modal", () => ({
 }))
 vi.mock("../roomview/roomcontext.ts", () => ({
 	RoomContextData: class MockRoomContextData {
-		store = { timeline: [] }
+		store = { timeline: [], eventsByID: new Map() }
 		scrolledToBottom = true
 	},
 }))
@@ -31,7 +33,8 @@ declare global {
 	}
 }
 
-import { jumpToEvent, jumpToVisibleEvent, jumpToEventInView } from "./jumpToEvent"
+const emptyRoomCtx = () =>
+	({ store: { timeline: [], eventsByID: new Map() }, scrolledToBottom: true }) as unknown as RoomContextData
 
 describe("jumpToVisibleEvent", () => {
 	beforeEach(() => {
@@ -81,7 +84,7 @@ describe("jumpToVisibleEvent", () => {
 		el.scrollIntoView = vi.fn()
 		el.classList.add = vi.fn()
 
-		const roomCtx = { scrolledToBottom: false } as any
+		const roomCtx = { scrolledToBottom: false } as unknown as RoomContextData
 		jumpToVisibleEvent("$evt", parent, roomCtx)
 		// scrollHeight(500) - scrollTop(100) - clientHeight(400) = 0, which is < 5
 		expect(roomCtx.scrolledToBottom).toBe(true)
@@ -128,19 +131,22 @@ describe("jumpToEvent", () => {
 		el.scrollIntoView = vi.fn()
 		el.classList.add = vi.fn()
 
-		const roomCtx = { store: { timeline: [{ event_rowid: 1 }] }, scrolledToBottom: true } as any
+		const roomCtx = {
+			store: { timeline: [{ event_rowid: 1 }], eventsByID: new Map() },
+			scrolledToBottom: true,
+		} as unknown as RoomContextData
 		jumpToEvent(roomCtx, "$evt1")
 		expect(window.openNestableModal).not.toHaveBeenCalled()
 	})
 
 	test("opens modal when event not visible and timeline empty (no retry)", () => {
-		const roomCtx = { store: { timeline: [] }, scrolledToBottom: true } as any
+		const roomCtx = emptyRoomCtx()
 		jumpToEvent(roomCtx, "$evt2", false)
 		expect(window.openNestableModal).toHaveBeenCalled()
 	})
 
 	test("retries with setTimeout when timeline empty and allowRetry=true", () => {
-		const roomCtx = { store: { timeline: [] }, scrolledToBottom: true } as any
+		const roomCtx = emptyRoomCtx()
 		jumpToEvent(roomCtx, "$evt3", true)
 		// Should not open modal yet
 		expect(window.openNestableModal).not.toHaveBeenCalled()
@@ -158,14 +164,14 @@ describe("jumpToEventInView", () => {
 	})
 
 	test("uses modal when parent is null", () => {
-		const roomCtx = { store: { timeline: [] }, scrolledToBottom: true } as any
+		const roomCtx = emptyRoomCtx()
 		jumpToEventInView(roomCtx, "$evt4", null)
 		expect(window.openNestableModal).toHaveBeenCalled()
 	})
 
 	test("uses modal when element not found in parent", () => {
 		const parent = document.createElement("div")
-		const roomCtx = { store: { timeline: [] }, scrolledToBottom: true } as any
+		const roomCtx = emptyRoomCtx()
 		jumpToEventInView(roomCtx, "$evt5", parent)
 		expect(window.openNestableModal).toHaveBeenCalled()
 	})
@@ -178,8 +184,112 @@ describe("jumpToEventInView", () => {
 		el.scrollIntoView = vi.fn()
 		el.classList.add = vi.fn()
 
-		const roomCtx = { store: { timeline: [] }, scrolledToBottom: true } as any
+		const roomCtx = emptyRoomCtx()
 		jumpToEventInView(roomCtx, "$evt6", parent)
 		expect(window.openNestableModal).not.toHaveBeenCalled()
+	})
+})
+
+describe("jump to a collapsed thread reply", () => {
+	const reply = {
+		event_id: "$reply",
+		content: { "m.relates_to": { rel_type: "m.thread", event_id: "$root" }},
+		relation_type: "m.thread",
+		relates_to: "$root",
+	}
+	const plain = { event_id: "$plain", content: { body: "hello" }}
+	const roomCtx = () => ({
+		store: {
+			timeline: [{ event_rowid: 1 }],
+			eventsByID: new Map<string, unknown>([["$reply", reply], ["$plain", plain]]),
+		},
+		scrolledToBottom: true,
+	}) as unknown as RoomContextData
+	const setRightPanel = vi.fn()
+	let panel: { currentRightPanel: unknown, setRightPanel: typeof setRightPanel }
+	let decoy: HTMLElement
+	let target: HTMLElement
+
+	function makeEventElement(evtID: string): HTMLElement {
+		const el = document.createElement("div")
+		el.setAttribute("data-event-id", evtID)
+		el.scrollIntoView = vi.fn()
+		return el
+	}
+
+	// Opening the panel renders the thread view. The decoy is an element outside of it with the same event ID.
+	function renderPanel() {
+		decoy = makeEventElement("$reply")
+		const threadView = document.createElement("div")
+		threadView.className = "thread-view"
+		target = makeEventElement("$reply")
+		threadView.appendChild(target)
+		document.body.append(decoy, threadView)
+	}
+
+	beforeEach(() => {
+		document.body.innerHTML = ""
+		window.openNestableModal = vi.fn()
+		setRightPanel.mockReset()
+		setRightPanel.mockImplementation(renderPanel)
+		panel = { currentRightPanel: null, setRightPanel }
+		window.mainScreenContext = panel as unknown as typeof window.mainScreenContext
+		vi.useFakeTimers()
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	const jumps = [
+		["jumpToEvent", (evtID: string) => jumpToEvent(roomCtx(), evtID as never)],
+		["jumpToEventInView", (evtID: string) =>
+			jumpToEventInView(roomCtx(), evtID as never, document.createElement("div"))],
+	] as const
+
+	describe.each(jumps)("%s", (_name, jump) => {
+		test("opens the thread panel and highlights the reply inside it after 500 ms", () => {
+			jump("$reply")
+			expect(setRightPanel).toHaveBeenCalledTimes(1)
+			expect(setRightPanel.mock.calls[0][0]).toEqual({ type: "thread", threadRoot: "$root" })
+			expect(window.openNestableModal).not.toHaveBeenCalled()
+			expect(target.classList.contains("jump-highlight")).toBe(false)
+
+			vi.advanceTimersByTime(500)
+			expect(target.classList.contains("jump-highlight")).toBe(true)
+			expect(target.scrollIntoView).toHaveBeenCalled()
+			expect(decoy.classList.contains("jump-highlight")).toBe(false)
+			expect(window.openNestableModal).not.toHaveBeenCalled()
+		})
+
+		test("opens the panel when it shows another thread", () => {
+			panel.currentRightPanel = { type: "thread", threadRoot: "$elsewhere" }
+			jump("$reply")
+			expect(setRightPanel).toHaveBeenCalledTimes(1)
+			expect(setRightPanel.mock.calls[0][0]).toEqual({ type: "thread", threadRoot: "$root" })
+			expect(window.openNestableModal).not.toHaveBeenCalled()
+		})
+
+		test("uses the context modal when the panel already shows the thread", () => {
+			panel.currentRightPanel = { type: "thread", threadRoot: "$root" }
+			jump("$reply")
+			vi.advanceTimersByTime(500)
+			expect(setRightPanel).not.toHaveBeenCalled()
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+		})
+
+		test("uses the context modal for an unknown event", () => {
+			jump("$unknown")
+			vi.advanceTimersByTime(500)
+			expect(setRightPanel).not.toHaveBeenCalled()
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+		})
+
+		test("uses the context modal for a known event outside any thread", () => {
+			jump("$plain")
+			vi.advanceTimersByTime(500)
+			expect(setRightPanel).not.toHaveBeenCalled()
+			expect(window.openNestableModal).toHaveBeenCalledTimes(1)
+		})
 	})
 })
