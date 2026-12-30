@@ -62,6 +62,7 @@ import ErrorBoundary from "../util/ErrorBoundary.tsx"
 import type { AutocompleteQuery } from "./Autocompleter.tsx"
 import CommandInput from "./CommandInput.tsx"
 import { ComposerLocation, ComposerLocationValue, ComposerMedia } from "./ComposerMedia.tsx"
+import { findEditTarget, findReplyTarget } from "./composertargets.ts"
 import {
 	canAutocompleteCommand,
 	charToAutocompleteType,
@@ -69,7 +70,6 @@ import {
 	getAutocompleter,
 	startsWithSingleSlash,
 } from "./getAutocompleter.ts"
-import { findEditTarget, findReplyTarget } from "./composertargets.ts"
 import { interceptCommand } from "./localcommands.ts"
 import AttachIcon from "@/icons/attach.svg?react"
 import CloseIcon from "@/icons/close.svg?react"
