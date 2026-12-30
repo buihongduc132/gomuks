@@ -22,10 +22,18 @@ import {
 	maybeRedactMemberEvent,
 	useRoomMember,
 } from "@/api/statestore"
-import { MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
+import { EventID, MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
+import { formatFullTime, formatShortTime, isSameDay, newSafeDate } from "@/util/datetime.ts"
 import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
-import { getDisplayname, getRelatesTo, getThreadRoot, isEventID, isThread } from "@/util/validation.ts"
+import {
+	getDisplayname,
+	getEventThreadRoot,
+	getRelatesTo,
+	getThreadRoot,
+	isEventID,
+	isThread,
+} from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { EventFixedMenu, EventFullMenu, EventHoverMenu, getModalStyleFromMouse } from "../menu"
@@ -33,6 +41,7 @@ import { ModalContext, NestableModalContext, modals } from "../modal"
 import { useRoomContext } from "../roomview/roomcontext.ts"
 import URLPreview from "../urlpreview/URLPreview.tsx"
 import { jumpToEventInView } from "../util/jumpToEvent.tsx"
+import DateSeparator from "./DateSeparator.tsx"
 import ReadReceipts from "./ReadReceipts.tsx"
 import { ReplyBody, ReplyIDBody } from "./ReplyBody.tsx"
 import { ContentErrorBoundary, HiddenEvent, getBodyType, getPerMessageProfile, isSmallEvent } from "./content"
@@ -52,20 +61,7 @@ export interface TimelineEventProps {
 	smallThreads?: boolean
 	isFocused?: boolean
 	viewType: TimelineEventViewType
-}
-
-const fullTimeFormatter = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "medium" })
-const dateFormatter = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" })
-const formatShortTime = (time: Date) =>
-	`${time.getHours().toString().padStart(2, "0")}:${time.getMinutes().toString().padStart(2, "0")}`
-const formatFullTime = (time: Date) => fullTimeFormatter.format(time)
-const formatDate = (time: Date) => dateFormatter.format(time)
-const newSafeDate = (val: number) => {
-	const date = new Date(val)
-	if (isNaN(+date)) {
-		return new Date(0)
-	}
-	return date
+	receiptFlattening?: EventID[]
 }
 
 interface EventReactionsProps {
@@ -115,7 +111,7 @@ const EventURLPreviews = ({ event, room }: {
 }
 
 const TimelineEvent = ({
-	evt, prevEvt, disableMenu, smallReplies, smallThreads, isFocused, viewType,
+	evt, prevEvt, disableMenu, smallReplies, smallThreads, isFocused, viewType, receiptFlattening,
 }: TimelineEventProps) => {
 	const roomCtx = useRoomContext()
 	const client = use(ClientContext)!
@@ -230,19 +226,8 @@ const TimelineEvent = ({
 	let dateSeparator = null
 	const showInitialDateSeparator = viewType === "timeline" || viewType === "thread" || viewType === "context"
 	const prevEvtDate = prevEvt ? newSafeDate(prevEvt.timestamp) : null
-	if (
-		(showInitialDateSeparator && !prevEvt)
-		|| (prevEvtDate && (
-			eventTS.getDate() !== prevEvtDate.getDate() ||
-			eventTS.getMonth() !== prevEvtDate.getMonth() ||
-			eventTS.getFullYear() !== prevEvtDate.getFullYear()
-		))
-	) {
-		dateSeparator = <div className="date-separator">
-			<hr role="none"/>
-			{formatDate(eventTS)}
-			<hr role="none"/>
-		</div>
+	if ((showInitialDateSeparator && !prevEvt) || (prevEvtDate && !isSameDay(eventTS, prevEvtDate))) {
+		dateSeparator = <DateSeparator date={eventTS}/>
 	}
 	const isSmallBodyType = isSmallEvent(BodyType)
 	let replyAboveMessage: JSX.Element | null = null
@@ -282,6 +267,8 @@ const TimelineEvent = ({
 		&& prevEvt.timestamp + 15 * 60 * 1000 > evt.timestamp
 		&& dateSeparator === null
 		&& !replyAboveMessage
+		// Thread messages are collapsed into their own row in the main timeline
+		&& !(viewType === "timeline" && getEventThreadRoot(prevEvt))
 		&& !isSmallEvent(getBodyType(prevEvt, displayAsRedacted(prevEvt, memberEvt, roomCtx.store)))
 		&& prevPerMessageSender?.id === perMessageSender?.id
 	) {
@@ -386,7 +373,7 @@ const TimelineEvent = ({
 		{!evt.event_id.startsWith("~")
 			&& roomCtx.store.preferences.display_read_receipts
 			&& viewType === "timeline"
-			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={evt.receipt_flattening} /> : null}
+			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={receiptFlattening} /> : null}
 		{evt.sender === client.userID && evt.transaction_id && viewType !== "edit-history"
 			? <EventSendStatus evt={evt}/> : null}
 	</div>

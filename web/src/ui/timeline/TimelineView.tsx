@@ -19,6 +19,7 @@ import { usePreferences, useRoomTimeline } from "@/api/statestore"
 import { EventRowID } from "@/api/types"
 import useFocus from "@/util/focus.ts"
 import ClientContext from "../ClientContext.ts"
+import MainScreenContext from "../MainScreenContext.ts"
 import { useRoomContext } from "../roomview/roomcontext.ts"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./TimelineView.css"
@@ -44,6 +45,9 @@ const TimelineView = () => {
 	const oldScrollHeight = useRef(0)
 	const focused = useFocus()
 	usePreferences(client.store, room) // We pass the preference object to renderTimelineList
+	const rightPanel = use(MainScreenContext).currentRightPanel
+	const openThread = rightPanel?.type === "thread" ? rightPanel.threadRoot : undefined
+	room.threadRead.init(timeline, room.meta.current.unread_messages)
 
 	// When the user scrolls the timeline manually, remember if they were at the bottom,
 	// so that we can keep them at the bottom when new events are added.
@@ -124,7 +128,7 @@ const TimelineView = () => {
 		</div>
 		<div className="timeline-list">
 			<div className="timeline-top-ref" ref={topRef}/>
-			{renderTimelineList("timeline", timeline, room.preferences, { focusedEventRowID })}
+			{renderTimelineList("timeline", timeline, room.preferences, { focusedEventRowID, openThread })}
 			<div className="timeline-bottom-ref" ref={bottomRef}/>
 		</div>
 	</div>

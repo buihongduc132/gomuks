@@ -14,8 +14,26 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { EventID } from "@/api/types"
+import { getEventThreadRoot } from "@/util/validation.ts"
 import { modals } from "../modal"
 import { RoomContextData } from "../roomview/roomcontext.ts"
+
+const openOffscreenEvent = (roomCtx: RoomContextData, evtID: EventID) => {
+	const threadRoot = getEventThreadRoot(roomCtx.store.eventsByID.get(evtID))
+	const isThreadOpen = () => {
+		const panel = window.mainScreenContext.currentRightPanel
+		return panel?.type === "thread" && panel.threadRoot === threadRoot
+	}
+	if (!threadRoot || isThreadOpen()) {
+		console.info("Using event context modal to jump to event", evtID)
+		window.openNestableModal(modals.eventContext(roomCtx, evtID))
+		return
+	}
+	console.info("Opening thread", threadRoot, "to jump to event", evtID)
+	window.mainScreenContext.setRightPanel({ type: "thread", threadRoot })
+	// Hacky sleep to let the thread load
+	setTimeout(() => jumpToVisibleEvent(evtID, document.querySelector("div.thread-view")), 500)
+}
 
 export const jumpToEvent = (roomCtx: RoomContextData, evtID: EventID, allowRetry: boolean = true) => {
 	if (jumpToVisibleEvent(evtID, null, roomCtx)) {
@@ -25,8 +43,7 @@ export const jumpToEvent = (roomCtx: RoomContextData, evtID: EventID, allowRetry
 		console.info("Waiting for timeline to load before jumping to event", evtID)
 		setTimeout(() => jumpToEvent(roomCtx, evtID, false), 500)
 	} else {
-		console.info("Using event context modal to jump to event", evtID)
-		window.openNestableModal(modals.eventContext(roomCtx, evtID))
+		openOffscreenEvent(roomCtx, evtID)
 	}
 }
 
@@ -60,7 +77,6 @@ export const jumpToVisibleEvent = (evtID: EventID, parent?: Element | null, room
 
 export const jumpToEventInView = (roomCtx: RoomContextData, evtID: EventID, parent?: Element | null) => {
 	if (!parent || !jumpToVisibleEvent(evtID, parent, roomCtx)) {
-		console.info("Using event context modal to jump to event", evtID)
-		window.openNestableModal(modals.eventContext(roomCtx, evtID))
+		openOffscreenEvent(roomCtx, evtID)
 	}
 }

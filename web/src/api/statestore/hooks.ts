@@ -13,6 +13,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import equal from "fast-deep-equal"
 import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react"
 import Client from "@/api/client.ts"
 import type { CustomEmojiPack } from "@/util/emoji"
@@ -57,9 +58,13 @@ function getAllReceipts(
 export function useReadReceipts(room: RoomStateStore, evtID: EventID, extraEvents?: EventID[]): MemReceipt[] {
 	const [receipts, setReceipts] = useState<MemReceipt[]>(() => getAllReceipts(room, evtID, extraEvents))
 	useEffect(() => {
-		const callback = () => setReceipts(getAllReceipts(room, evtID, extraEvents))
+		const callback = () => setReceipts(current => {
+			const updated = getAllReceipts(room, evtID, extraEvents)
+			return equal(current, updated) ? current : updated
+		})
+		callback()
 		const unsubMain = room.receiptSubs.getSubscriber(evtID)(callback)
-		const unsubs = extraEvents?.map(id => room.eventSubs.getSubscriber(id)(callback)) ?? []
+		const unsubs = extraEvents?.map(id => room.receiptSubs.getSubscriber(id)(callback)) ?? []
 		return () => {
 			unsubMain()
 			for (const unsub of unsubs) {
