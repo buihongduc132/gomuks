@@ -15,8 +15,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ScaleLoader } from "react-spinners"
-import { usePreferences, useRoomEvent } from "@/api/statestore"
+import { usePreferences, useRoomEvent, useRoomTimeline } from "@/api/statestore"
 import { EventID, MemDBEvent } from "@/api/types"
+import { getEventThreadRoot } from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MessageComposer from "../composer/MessageComposer.tsx"
 import { RoomContext, RoomContextData, useRoomContext } from "../roomview/roomcontext.ts"
@@ -41,6 +42,9 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 	const viewRef = useRef<HTMLDivElement>(null)
 	usePreferences(client.store, room)
 	const rootEvent = useRoomEvent(room, threadRoot)
+	const pending = useRoomTimeline(room).filter(evt =>
+		evt?.pending && getEventThreadRoot(evt) === threadRoot && !timeline.some(({ rowid }) => rowid === evt.rowid))
+	const shownTimeline = [...timeline, ...pending]
 	client.requestEvent(room, threadRoot)
 
 	useEffect(() => {
@@ -101,7 +105,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 			viewRef.current.scrollTop += viewRef.current.scrollHeight - scrollFixRef.current
 		}
 		scrollFixRef.current = null
-	}, [timeline, threadRoomCtx])
+	}, [timeline, pending.length, threadRoomCtx])
 
 	const prependRoot = rootEvent && !prevBatch && !loading
 	const timelineDiv = <div className="timeline-view" ref={viewRef} onScroll={handleScroll}>
@@ -119,7 +123,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 				smallReplies={room.preferences.small_replies}
 				viewType="thread"
 			/> : null}
-			{renderTimelineList("thread", timeline, room.preferences, {
+			{renderTimelineList("thread", shownTimeline, room.preferences, {
 				prevEventOverride: prependRoot ? rootEvent : undefined,
 			})}
 			<div className="timeline-bottom-ref" ref={bottomRef}/>

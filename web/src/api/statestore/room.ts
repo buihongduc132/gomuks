@@ -19,7 +19,7 @@ import { EventDispatcher, NonNullCachedEventDispatcher } from "@/util/eventdispa
 import { getUserLevel } from "@/util/powerlevel.ts"
 import toSearchableString from "@/util/searchablestring.ts"
 import Subscribable, { MultiSubscribable, NoDataSubscribable } from "@/util/subscribable.ts"
-import { getDisplayname, getRelatesTo, getServerName, getThreadRoot } from "@/util/validation.ts"
+import { getDisplayname, getEventThreadRoot, getServerName } from "@/util/validation.ts"
 import {
 	ContentURI,
 	DBReceipt,
@@ -125,11 +125,7 @@ const collator = new Intl.Collator()
 const UNSENT_TIMELINE_ROWID_BASE = 1000000000000000
 
 function isInThread(evt: MemDBEvent, threadRoot?: EventID | null): boolean {
-	if (!threadRoot) {
-		return false
-	}
-	const expectedRoot = getThreadRoot(getRelatesTo(evt))
-	return !!expectedRoot && expectedRoot === threadRoot
+	return !!threadRoot && getEventThreadRoot(evt) === threadRoot
 }
 
 export const fakeGomuksSender: UserID = "@gomuks"
