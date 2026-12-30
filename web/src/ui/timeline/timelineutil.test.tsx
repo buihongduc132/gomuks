@@ -151,6 +151,64 @@ describe("renderTimelineList with threads", () => {
 		expect(other.receipt_flattening).toEqual(["$r2", "$r3"])
 	})
 
+	const hiddenEvent = (id: EventID) => msg(id, { type: "m.reaction", content: {}})
+
+	test("gives receipts around a partial row to the previous drawn event, never to the row", () => {
+		const before = msg("$a")
+		const first = reply("$r1", "$gone")
+		const second = reply("$r2", "$gone")
+		const hidden = hiddenEvent("$h")
+		const after = msg("$b")
+		expect(render([before, first, hidden, second, after])).toEqual(["event $a", "summary $gone", "event $b"])
+		expect(before.receipt_flattening).toEqual(["$r1", "$h", "$r2"])
+		expect(first.receipt_flattening).toBeUndefined()
+		expect(after.receipt_flattening ?? []).toEqual([])
+	})
+
+	test("gives no receipts to a partial row that has no drawn event before it", () => {
+		const first = reply("$r1", "$gone")
+		const hidden = hiddenEvent("$h")
+		const after = msg("$a")
+		render([first, hidden, after])
+		expect(first.receipt_flattening).toBeUndefined()
+		expect(after.receipt_flattening ?? []).toEqual([])
+	})
+
+	test("keeps the receipt_flattening array while its content does not change", () => {
+		const before = msg("$a")
+		const timeline = [before, reply("$r1", "$gone"), hiddenEvent("$h")]
+		render(timeline)
+		const flattened = before.receipt_flattening
+		expect(flattened).toEqual(["$r1", "$h"])
+		render([...timeline, msg("$b")])
+		expect(before.receipt_flattening).toBe(flattened)
+		expect(eventProps("$a").receiptFlattening).toBe(flattened)
+	})
+
+	test("replaces the receipt_flattening array when its content changes", () => {
+		const before = msg("$a")
+		const timeline = [before, reply("$r1", "$gone")]
+		render(timeline)
+		const first = before.receipt_flattening
+		render([...timeline, reply("$r2", "$gone")])
+		const second = before.receipt_flattening
+		expect(second).not.toBe(first)
+		expect(second).toEqual(["$r1", "$r2"])
+		expect(first).toEqual(["$r1"])
+		expect(eventProps("$a").receiptFlattening).toBe(second)
+		render([before])
+		expect(before.receipt_flattening).not.toBe(second)
+		expect(before.receipt_flattening ?? []).toEqual([])
+		expect(eventProps("$a").receiptFlattening ?? []).toEqual([])
+	})
+
+	test("puts the summary under a redacted root that the preferences draw", () => {
+		const timeline = [msg("$root", redacted), reply("$r1", "$root")]
+		expect(render(timeline, "timeline", prefs({ show_redacted_events: true })))
+			.toEqual(["event $root", "summary $root"])
+		expect(summaryProps("$root").thread.rootVisible).toBe(true)
+	})
+
 	test("draws one summary per thread", () => {
 		const timeline = [msg("$x"), msg("$y"), reply("$x1", "$x"), reply("$y1", "$y"), reply("$x2", "$x")]
 		expect(render(timeline)).toEqual(["event $x", "summary $x", "event $y", "summary $y"])
