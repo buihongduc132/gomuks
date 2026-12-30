@@ -188,7 +188,10 @@ describe("ThreadSummary", () => {
 			render(thread(replies(1), false))
 			expect(text()).toContain("1 recent reply")
 			render(thread(replies(3), false))
-			expect(leftover("3 recent replies", "Last reply just now", "View thread ›", "Peek inline")).toBe("")
+			// The row is the first item in the list here, so it carries a date separator
+			expect(leftover(
+				formatDate(newSafeDate(NOW)), "3 recent replies", "Last reply just now", "View thread ›", "Peek inline",
+			)).toBe("")
 		})
 
 		test("shows the unread count and no other text", () => {
@@ -221,6 +224,24 @@ describe("ThreadSummary", () => {
 			expect(text()).not.toContain("failed")
 		})
 
+		test("counts sending and failed replies, and only the failed one as failed", () => {
+			render(thread([
+				reply(),
+				reply({ sender: ME, send_error: "M_FORBIDDEN: no", transaction_id: "t3", event_id: "~t3" }),
+				reply({ sender: ME, send_error: "not sent", transaction_id: "t4", event_id: "~t4", pending: true }),
+			]))
+			expect(text()).toContain("3 replies")
+			expect(text()).toContain("1 failed")
+		})
+
+		test.each([
+			[MINUTE - 1, "Last reply just now"],
+			[MINUTE, "Last reply 1 minute ago"],
+		])("words an age of %i ms as %s", (age, expected) => {
+			render(thread(replies(1, { timestamp: NOW - age })))
+			expect(text()).toContain(expected)
+		})
+
 		test("shows the age and full time of the newest reply", () => {
 			const newest = NOW - 5 * MINUTE
 			render(thread([reply({ timestamp: NOW - 2 * DAY }), reply({ timestamp: newest })]))
@@ -242,6 +263,57 @@ describe("ThreadSummary", () => {
 	describe("participants", () => {
 		const senders = (...names: string[]) =>
 			thread(names.map(name => reply({ sender: `@${name}:example.com` })))
+
+		function addMember(rowid: number, name: string) {
+			store.applyState({
+				rowid,
+				timeline_rowid: 0,
+				room_id: "!room:example.com",
+				event_id: `$member-${name}`,
+				sender: `@${name}:example.com`,
+				type: "m.room.member",
+				state_key: `@${name}:example.com`,
+				timestamp: NOW,
+				content: { membership: "join", avatar_url: `mxc://example.com/${name}` },
+				unsigned: {},
+				unread_type: 0,
+			})
+		}
+
+		const profiled = (name: string, id: string) => reply({
+			sender: `@${name}:example.com`,
+			content: {
+				"msgtype": "m.text",
+				"body": "hi",
+				"m.relates_to": { rel_type: "m.thread", event_id: ROOT },
+				"com.beeper.per_message_profile": {
+					id, displayname: `Profile ${id}`, avatar_url: `mxc://example.com/${id}`,
+				},
+			},
+		})
+
+		const shownAvatars = () => [...container.querySelectorAll("img")]
+			.map(img => /_gomuks\/media\/example\.com\/(\w+)/.exec(img.getAttribute("src") ?? "")?.[1])
+
+		test("shows the first 3 distinct senders in reply order", () => {
+			["alice", "bob", "carol", "dave"].forEach((name, index) => addMember(1000 + index, name))
+			render(senders("dave", "carol", "dave", "bob", "alice"))
+			expect(shownAvatars()).toEqual(["dave", "carol", "bob"])
+		})
+
+		test("counts each per-message profile as its own sender", () => {
+			["bridge", "bob"].forEach((name, index) => addMember(1000 + index, name))
+			const plain = () => reply({ sender: "@bridge:example.com" })
+			render(thread([
+				plain(),
+				profiled("bridge", "nick1"),
+				plain(),
+				profiled("bridge", "nick1"),
+				profiled("bridge", "nick2"),
+				reply({ sender: "@bob:example.com" }),
+			]))
+			expect(shownAvatars()).toEqual(["bridge", "nick1", "nick2"])
+		})
 
 		test("shows one avatar per distinct sender", () => {
 			render(senders("alice", "bob", "alice", "bob", "alice"))
@@ -370,6 +442,11 @@ describe("ThreadSummary", () => {
 			expect(mocks.replyIDBody).toHaveBeenLastCalledWith(expect.objectContaining({ roomCtx, eventID: ROOT }))
 			expect(quoted.compareDocumentPosition(button("View thread")) & Node.DOCUMENT_POSITION_FOLLOWING)
 				.toBeTruthy()
+		})
+
+		test("gives a partial row that is the first item a date separator", () => {
+			render(thread(replies(2), false), false, null)
+			expect(separators(NOW)).toBe(1)
 		})
 
 		test("shows one date separator when the day changes", () => {
