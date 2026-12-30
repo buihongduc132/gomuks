@@ -23,23 +23,35 @@ function newestRow(events: MemDBEvent[]): TimelineRowID {
 // so it moves past thread replies that are collapsed in the timeline.
 export class ThreadReadState {
 	#baseline: TimelineRowID | null = null
+	#isBaselineFinal = false
+	// The unread count and the newest message when the timeline was first drawn.
+	#initial: { unreadMessages: number, newest: TimelineRowID } | null = null
 	readonly #readUpTo = new Map<EventID, TimelineRowID>()
 
-	init(timeline: (MemDBEvent | null)[], unreadMessages: number) {
-		if (this.#baseline !== null) {
+	// The first loaded timeline may have fewer unread messages than the room, so this is called again
+	// whenever the timeline changes, until all of them are found or there's no more history.
+	init(timeline: (MemDBEvent | null)[], unreadMessages: number, hasMoreHistory: boolean = true) {
+		if (this.#isBaselineFinal) {
 			return
 		}
 		const events = timeline.filter(evt => evt !== null && !evt.pending) as MemDBEvent[]
+		if (!events.length) {
+			return
+		}
+		this.#initial ??= { unreadMessages, newest: newestRow(events) }
+		let remaining = this.#initial.unreadMessages
 		for (const evt of events.reverse()) {
-			if (unreadMessages <= 0) {
+			if (remaining <= 0) {
 				this.#baseline = evt.timeline_rowid
+				this.#isBaselineFinal = true
 				return
 			}
 			this.#baseline = evt.timeline_rowid - 1
-			if (evt.unread_type & UnreadType.Normal) {
-				unreadMessages--
+			if (evt.timeline_rowid <= this.#initial.newest && evt.unread_type & UnreadType.Normal) {
+				remaining--
 			}
 		}
+		this.#isBaselineFinal = remaining <= 0 || !hasMoreHistory
 	}
 
 	unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number {

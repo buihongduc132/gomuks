@@ -29,6 +29,10 @@ function findTarget(
 	room: RoomStateStore, rowIDs: EventRowID[], from: MemDBEvent | null, direction: Direction, threadRoot?: EventID,
 ): MemDBEvent | null {
 	const fromIdx = from ? rowIDs.indexOf(from.rowid) : -1
+	if (from && fromIdx === -1 && direction === 1) {
+		// Not in the loaded timeline, so there's no next message to pick.
+		return from
+	}
 	for (
 		let idx = (fromIdx === -1 ? rowIDs.length : fromIdx) + direction;
 		idx >= 0 && idx < rowIDs.length;

@@ -69,6 +69,30 @@ function shouldHide(entry: MemDBEvent, prefs: Preferences): boolean {
 	return false
 }
 
+// Threads are collapsed in the main timeline, which includes edits, reactions and redactions in them.
+// An event that isn't in the list is most likely in a thread too, so its edits and such aren't drawn either.
+function findHiddenEvents(
+	viewType: TimelineEventViewType, timeline: (MemDBEvent | null)[], prefs: Preferences,
+): Set<MemDBEvent> {
+	const hidden = new Set<MemDBEvent>()
+	const drawn = new Set<EventID>()
+	for (const evt of timeline) {
+		if (!evt) {
+			continue
+		} else if (shouldHide(evt, prefs)) {
+			hidden.add(evt)
+		} else if (viewType === "timeline" && !getEventThreadRoot(evt)) {
+			const target = evt.relates_to ?? evt.content.redacts
+			if (target && !drawn.has(target) && isHiddenEvent(evt)) {
+				hidden.add(evt)
+			} else {
+				drawn.add(evt.event_id)
+			}
+		}
+	}
+	return hidden
+}
+
 // Events that aren't drawn show their read receipts on the previous drawn event.
 // The array identity only changes when the content does to avoid unnecessary re-renders.
 function flattenReceipts(timeline: (MemDBEvent | null)[], isDrawn: (evt: MemDBEvent) => boolean) {
@@ -107,7 +131,7 @@ export function renderTimelineList(
 		show_redacted_events: prefs.show_redacted_events,
 		show_hidden_events: prefs.show_hidden_events,
 	}
-	const hidden = new Set(timeline.filter(entry => entry && shouldHide(entry, flattenedPrefs)))
+	const hidden = findHiddenEvents(viewType, timeline, flattenedPrefs)
 	const threads = viewType === "timeline" ? collectThreads(timeline, evt => hidden.has(evt)) : null
 	if (viewType === "timeline" && flattenedPrefs.display_read_receipts) {
 		flattenReceipts(timeline, evt => !hidden.has(evt) && !getEventThreadRoot(evt))

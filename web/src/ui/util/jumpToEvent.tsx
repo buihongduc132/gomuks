@@ -37,7 +37,8 @@ const openOffscreenEvent = (roomCtx: RoomContextData, evtID: EventID) => {
 	window.mainScreenContext.setRightPanel({ type: "thread", threadRoot })
 	// Hacky sleep to let the thread load. The thread only loads the newest messages, so older ones need the modal.
 	setTimeout(() => {
-		if (!jumpToVisibleEvent(evtID, document.querySelector("div.thread-view"))) {
+		const threadView = document.querySelector("div.thread-view")
+		if (!threadView || !jumpToVisibleEvent(evtID, threadView)) {
 			openContextModal(roomCtx, evtID)
 		}
 	}, 500)
