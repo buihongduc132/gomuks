@@ -83,9 +83,9 @@ describe("scroll anchoring", () => {
 			}
 		})
 
-		test("stores the position in the content, not the position on the screen", () => {
+		test("stores the position on the screen, not the position in the content", () => {
 			const first = row(1010, 100)
-			expect(getScrollAnchors(view).get(first)).toBe(VIEW_TOP + 1010)
+			expect(getScrollAnchors(view).get(first)).toBe(screenTop(first))
 		})
 
 		test("stores a row which is taller than the view and cut at both edges", () => {
@@ -103,6 +103,26 @@ describe("scroll anchoring", () => {
 			restoreScroll(view, anchors)
 			expect(view.scrollTop).toBe(1000 + by)
 			expect(screenTop(rows[0])).toBe(before)
+		})
+
+		// The browser moves scrollTop by itself while rows move
+		test.each([
+			["reset it to the start", 0],
+			["already followed the new rows", 1400],
+			["moved it part of the way", 1150],
+		])("puts the row which stayed back when the browser %s", (_name, browserScrollTop) => {
+			const threadRow = row(1010, 40)
+			const read = row(1050, 100)
+			const next = row(1150, 100)
+			const before = screenTop(read)
+			const anchors = getScrollAnchors(view)
+			move(threadRow, -700)
+			move(read, 400)
+			move(next, 400)
+			view.scrollTop = browserScrollTop
+			restoreScroll(view, anchors)
+			expect(screenTop(read)).toBe(before)
+			expect(view.scrollTop).toBe(1400)
 		})
 
 		test.each([
