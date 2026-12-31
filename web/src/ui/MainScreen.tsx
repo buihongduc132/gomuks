@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import equal from "fast-deep-equal"
 import { JSX, RefObject, use, useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { SyncLoader } from "react-spinners"
 import Client from "@/api/client.ts"
 import { RoomListFilter, RoomStateStore } from "@/api/statestore"
@@ -174,8 +175,11 @@ class ContextFields implements MainScreenContextFields {
 		if (openEventID) {
 			const roomCtx = window.activeRoomContext
 			if (roomCtx?.store === room) {
-				// Wait for the right panel to close, as the jump may open a thread in it.
-				setTimeout(() => jumpToEvent(roomCtx, openEventID))
+				// The jump must not find the event in the old right panel, and it may open a thread in the panel.
+				setTimeout(() => {
+					flushSync(() => this.directSetRightPanel(null))
+					jumpToEvent(roomCtx, openEventID)
+				})
 			} else {
 				room.hackyPendingJumpToEventID = openEventID
 			}
