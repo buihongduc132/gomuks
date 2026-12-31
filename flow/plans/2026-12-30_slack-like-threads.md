@@ -29,7 +29,7 @@
 | EXTEND `web/src/ui/timeline/timelineutil.tsx` | `renderTimelineList(viewType, timeline, prefs, { prevEventOverride?, openThread?: EventID })` |
 | EXTEND `web/src/ui/timeline/ThreadView.tsx` | also draws the pending events of its thread |
 | EXTEND `web/src/api/statestore/room.ts::isInThread` | uses `getEventThreadRoot`, so a redaction reaches an open panel |
-| EXTEND `web/src/ui/util/jumpToEvent.tsx` | shared fallback used by `jumpToEvent` + `jumpToEventInView` |
+| EXTEND `web/src/ui/util/jumpToEvent.tsx` | shared fallback used by `jumpToEvent` + `jumpToEventInView`; `export const finishThreadJump = (roomCtx: RoomContextData, threadRoot: EventID, threadView: Element \| null): void`; `room.pendingThreadJump: { threadRoot: EventID, evtID: EventID } \| null` |
 | MOVE → `web/src/ui/composer/composertargets.ts` (from the key handler of `MessageComposer.tsx`) | `findReplyTarget(room: RoomStateStore, from: MemDBEvent \| null, direction: -1 \| 1, threadRoot?: EventID): MemDBEvent \| null` · `findEditTarget(…same…)` |
 | FIX `web/src/api/statestore/hooks.ts::useReadReceipts` | signature unchanged: recomputes when `extraEvents` changes, subscribes to `receiptSubs` (was `eventSubs`) for the extra events |
 | EXTEND `web/src/ui/timeline/TimelineEvent.tsx` | prop `receiptFlattening?: EventID[]` = `evt.receipt_flattening`, so the memoized event sees a changed list |
@@ -46,7 +46,7 @@
 - `n replies` counts every kept reply, incl. sending and failed ones. `n failed` counts `send_error` set and not `"not sent"` ("not sent" = still sending, `pkg/hicli/send.go:420`).
 - "just now" = younger than 1 minute.
 - `ThreadSummary`: panel button calls `mainScreen.setRightPanel({ type: "thread", threadRoot })` (same call twice closes, existing behaviour). Peek renders `renderTimelineList("thread", replies, prefs)` in place. Panel open or peek open → `markRead`, badge hidden. Relative time refreshes every minute. Root not visible → quoted root (`ReplyIDBody`) above the row, with the date separator above it when the day differs from `prevEvt` or when it is the first item (same rule as a message).
-- Jump fallback: known event is a thread reply and its panel is not open → open the panel, then highlight the event inside `div.thread-view` after 500 ms (existing retry pattern); not there (older than the loaded page) or no `div.thread-view` → context modal. Every other case → context modal, as today.
+- Jump fallback: known event is a thread reply and its panel is not open → `openOffscreenEvent` stores `room.pendingThreadJump = { threadRoot, evtID }` and opens the panel. `ThreadView` starts in the loading state; when its first load ends (also when it fails) it calls `finishThreadJump(roomCtx, threadRoot, threadView)` once: the event is in the panel → scroll + highlight, no modal; not in the panel (older than the loaded page, load failed) → context modal. The pending jump is cleared; a jump for another thread is dropped. No timer. Every other case → context modal, as today.
 - Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root; neither picks an edit, reaction or redaction (they have an activity target and are no message to answer). Prev from nothing = newest in scope. No target: prev leaves the state, next clears it. Next from a message that is not in the loaded timeline keeps that message.
 
 ## UI plan
@@ -95,10 +95,10 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
   3. Generated patch: `git diff <prod patches>..<feature commit> -- web/src` → `chat-stack/vendor-patches/gomuks-web-slack-threads.patch`; header names both SHAs and this command. EXTEND the patch list in `scripts/build-gomuks-patched.sh`, EXTEND `flow/requirements/gomuks.md`. PR → merge.
   4. `scripts/deploy-gomuks-binary.sh` from a clean `chat-stack` worktree at `origin/main`.
 - [ ] **T7 Proof** [U8] — abw on `http://100.114.135.99:48311`, checks D1–D5 and D9–D11, screenshots to the Slack thread.
-- [ ] **T8 Clean** [U7] — remove both worktrees, the temporary clone and the merged branches.
+- [ ] **T8 Clean** [U7] — remove every worktree of this task (feature, RED, back-port, `chat-stack`), the temporary clone, preview files, pueue group and the merged branches.
 
 ## DoD
-- D1 [U2] live room: no thread reply is drawn flat in the main timeline; one row per thread, no edit, reaction or redaction row of a thread is drawn; for a thread whose root is loaded, the count equals the replies in the panel after all its history is loaded.
+- D1 [U2] live room: no thread reply is drawn flat in the main timeline; one row per thread, no edit, reaction or redaction row of a thread is drawn; for a thread whose root is loaded, the count equals the replies in the panel after all its history is loaded, redacted ones not counted (the panel shows them as redacted, the row does not count them).
 - D2 [U2] click the row → right panel shows that thread; click again or × → closes.
 - D3 [U3] `Peek inline` shows the replies in place; `Collapse` hides them; the panel is not touched.
 - D4 [U2] a reply to a thread whose root is not loaded is still reachable from the main timeline.
@@ -106,9 +106,9 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 - D6 [U3] copy guard test PASS.
 - D7 [U6] running binary = `v2607-<hash>` whose manifest names the merged chat-stack commit; the service is active and syncing.
 - D8 [U5][U7] work done in worktrees; none left after merge.
-- D9 [U3] live row shows avatars (1–3), count, "Last reply …" equal to the newest reply in the panel; "N new" appears for a new reply and goes away after the panel or peek opens. "N failed" is proven by test only: forcing a send failure on the live account is not safe.
+- D9 [U3] live row shows avatars (1–3), count, "Last reply …" equal to the newest reply in the panel; "N new" appears for a new reply and goes away after the panel or peek opens. "N failed": on the deployed page, a pending event with `send_error` is put into the browser memory only (`client.handleOutgoingEvent`), so nothing is sent or stored; the row shows `1 failed` and the panel shows the message with its error; a reload removes it. The report names it as an injected failure.
 - D10 [U2] live jump to a collapsed reply opens its panel.
-- D11 [U2] live reply-select key in the main composer never selects a collapsed reply.
+- D11 [U2] live reply-select key in the main composer never selects a collapsed reply, nor an edit, reaction or redaction.
 
 ## User stories
 - S1 As a reader, I scan the room and see one row per thread, so the channel is readable [U1][U2] → D1.
@@ -124,6 +124,7 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | own reply pending or failed, then others reply | "N new" still counts them | D9 | T2 test |
 | own reply failed to send / still sending | `1 failed` / no failed badge | D9 | T3 test |
 | jump to a collapsed reply (notification, quote, pin) | panel opens, event highlighted | D10 | T4 test + live |
+| jump while the thread needs seconds to load (found live: a 500 ms timer opened the modal over the panel) | highlight when loaded, no modal | D10 | T4d test + live |
 | jump to a reply older than the panel page, or panel already open | context modal | D10 | T4 test |
 | receipt moves from a message to a collapsed reply | avatar stays on the previous drawn message | D1 | T4c test |
 | redacted reply | not drawn flat, not counted; an open panel shows it as redacted | D1 | T2, T4d test |
@@ -160,6 +161,7 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | capability | existing impl | N | survivor | retire item id |
 |---|---|---|---|---|
 | which thread an event is in | `room.ts::isInThread` (content only) + `getEventThreadRoot` | 2 | `validation.ts::getEventThreadRoot`; `isInThread` calls it | T4d |
+| event an edit, reaction or redaction applies to | none | 0 | `validation.ts::getActivityTarget` (ADD), used by drawing and by the reply keys | – |
 | show a thread in full | `ThreadView.tsx` in `RightPanel` | 1 | same (REUSE) | – |
 | draw thread replies in the main timeline | `small-thread-message` branch of `TimelineEvent` | 1 | `ThreadSummary` for "timeline"; the branch stays only for "context" | – |
 | relative time text | `EncryptionSettings.tsx::formatLastSeen` | 1 | `util/reltime.ts` (MOVE) | – |
@@ -179,7 +181,9 @@ The patch is dropped when `chat-stack` moves its tag to a release that contains 
 |---|---|---|---|
 | `validation.test.ts::getEventThreadRoot` | none: `getThreadRoot / isThread` tests take a relation, not an event | – | – |
 | `threads.test.ts`, `threadread.test.ts`, `timelineutil.test.tsx`, `ThreadSummary.test.tsx`, `composertargets.test.ts` | none: "thread" occurs in `rpc.test.ts` (RPC param), `room.test.ts` + `room2.test.ts` (`subscribeThread`), `validation.test.ts`; none covers drawing, unread or key targets | – | – |
-| `jumpToEvent.test.tsx`, `hooks.test.tsx`, `datetime.test.ts` | extended in place | – | – |
+| `ThreadView.test.tsx` (pending replies in the panel) | none: no test renders `ThreadView` | – | – |
+| `room.test.ts` (redacted reply reaches the thread listener) | extends its `subscribeThread` cases | – | – |
+| `jumpToEvent.test.tsx`, `hooks.test.tsx`, `datetime.test.ts`, `validation.test.ts` | extended in place; the `useReadReceipts` cases move to their own file (size limit) | – | – |
 
 ## Refactor plan
 Moves above (`reltime.ts`, `DateSeparator.tsx`) land first as a `refactor:` commit. `MessageComposer.tsx` is 1088 lines and shrinks through `composertargets.ts`. Other touched files are < 1000 lines (`room.ts` 868, `TimelineEvent.tsx` 426); `size_ratchet.py` must PASS.
@@ -204,7 +208,7 @@ Moves above (`reltime.ts`, `DateSeparator.tsx`) land first as a `refactor:` comm
 - Bad live result → `ln -sfn <manifest.previous> ~/.local/bin/gomuks-daemon && systemctl --user restart gomuks-daemon` (documented rollback).
 
 ## Plan checks
-Independent review of this revision (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/plans/2026-12-30_slack-like-threads.review.md`.
+Independent review (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/plans/2026-12-30_slack-like-threads.review.md`.
 
 ## Assumptions
 - [A1] Question R2 of the brainstorm (keep an inline toggle?) got no direct answer; [U3] picks a variant that is always collapsed, so no toggle is added.
@@ -218,4 +222,5 @@ Independent review of this revision (gotcha-coverage, tech-lead, cite-strip, no-
 | GREEN on RED | pueue 48240: 1247/1248; the 1 failure is the first-item date separator, now fixed in the text above |
 | plan review @ca75f17f | REVISE: 2 MUST, 6 SHOULD; all 8 taken into this revision |
 | RED 2 | `7cbb2ddc`..`a6b5e783`, same RED agent: 1297 pass, 2 fail (jump without a thread view); GREEN: 1299/1299 (pueue 48677) |
+| @V plan r2 | REJECTED @f3747b40, 5 gaps; all taken into this revision (reply keys: `cb74dfce`) |
 | live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
