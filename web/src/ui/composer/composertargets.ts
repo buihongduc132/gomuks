@@ -15,14 +15,14 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import type { RoomStateStore } from "@/api/statestore"
 import type { EventID, EventRowID, MemDBEvent } from "@/api/types"
-import { getEventThreadRoot } from "@/util/validation.ts"
+import { getActivityTarget, getEventThreadRoot } from "@/util/validation.ts"
 
 type Direction = -1 | 1
 
 // Threads are collapsed in the main timeline, so the main composer (no threadRoot) skips thread messages.
-// The composer in a thread view only picks messages in that thread.
+// The composer in a thread view only picks messages in that thread. Neither picks edits, reactions or redactions.
 function isInScope(evt: MemDBEvent, threadRoot?: EventID): boolean {
-	return getEventThreadRoot(evt) === threadRoot || evt.event_id === threadRoot
+	return evt.event_id === threadRoot || (getEventThreadRoot(evt) === threadRoot && !getActivityTarget(evt))
 }
 
 function findTarget(

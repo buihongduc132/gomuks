@@ -17,7 +17,7 @@ import equal from "fast-deep-equal"
 import { JSX } from "react"
 import { EventID, MemDBEvent, MemberEventContent } from "@/api/types"
 import { Preferences } from "@/api/types/preferences"
-import { getEventThreadRoot } from "@/util/validation.ts"
+import { getActivityTarget, getEventThreadRoot } from "@/util/validation.ts"
 import ThreadSummary from "./ThreadSummary.tsx"
 import TimelineEvent, { TimelineEventViewType } from "./TimelineEvent.tsx"
 import { HiddenEvent, getBodyType } from "./content"
@@ -82,7 +82,7 @@ function findHiddenEvents(
 		} else if (shouldHide(evt, prefs)) {
 			hidden.add(evt)
 		} else if (viewType === "timeline" && !getEventThreadRoot(evt)) {
-			const target = evt.relates_to ?? evt.content.redacts
+			const target = getActivityTarget(evt)
 			if (target && !drawn.has(target) && isHiddenEvent(evt)) {
 				hidden.add(evt)
 			} else {

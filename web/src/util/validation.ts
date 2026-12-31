@@ -68,6 +68,11 @@ export function getEventThreadRoot(evt?: MemDBEvent | null): EventID | undefined
 		?? getThreadRoot({ rel_type: evt?.relation_type, event_id: evt?.relates_to })
 }
 
+// The event that an edit, reaction or redaction applies to. Not defined for messages, incl. thread messages.
+export function getActivityTarget(evt: MemDBEvent): EventID | undefined {
+	return getEventThreadRoot(evt) ? undefined : evt.relates_to ?? evt.content.redacts
+}
+
 export function isThread(rel: RelatesTo | undefined): boolean {
 	return !!getThreadRoot(rel)
 }
