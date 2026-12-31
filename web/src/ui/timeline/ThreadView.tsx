@@ -42,6 +42,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 	const bottomRef = useRef<HTMLDivElement>(null)
 	const viewRef = useRef<HTMLDivElement>(null)
 	const didFinishJump = useRef(false)
+	const closedJump = useRef<typeof room.pendingThreadJump>(null)
 	usePreferences(client.store, room)
 	const rootEvent = useRoomEvent(room, threadRoot)
 	const pending = useRoomTimeline(room).filter(evt =>
@@ -56,6 +57,17 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 		}
 	}, [threadRoomCtx])
 	useEffect(() => {
+		// Closing the view drops its jump. It's only restored when StrictMode runs this effect twice.
+		room.pendingThreadJump ??= closedJump.current
+		closedJump.current = null
+		return () => {
+			if (room.pendingThreadJump?.threadRoot === threadRoot) {
+				closedJump.current = room.pendingThreadJump
+				room.pendingThreadJump = null
+			}
+		}
+	}, [room, threadRoot])
+	useEffect(() => {
 		setLoading(true)
 		setTimeline([])
 		client.rpc.paginateManual(room.roomID, "", "b", { threadRoot })
@@ -65,13 +77,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 			}, err => {
 				console.error("Failed to load thread history", err)
 			})
-			.finally(() => {
-				setLoading(false)
-				if (!viewRef.current && room.pendingThreadJump?.threadRoot === threadRoot) {
-					// The view was closed before the thread loaded.
-					room.pendingThreadJump = null
-				}
-			})
+			.finally(() => setLoading(false))
 		return room.subscribeThread(threadRoot, (append, overwrite) => {
 			if (append) {
 				setTimeline(currentTimeline => [...currentTimeline, ...append])
