@@ -42,6 +42,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 	const scrollFixRef = useRef<number>(null)
 	const bottomRef = useRef<HTMLDivElement>(null)
 	const viewRef = useRef<HTMLDivElement>(null)
+	const didFinishJump = useRef(false)
 	usePreferences(client.store, room)
 	const rootEvent = useRoomEvent(room, threadRoot)
 	const pending = useRoomTimeline(room).filter(evt =>
@@ -122,7 +123,8 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 		scrollFixRef.current = null
 	}, [timeline, pending.length, threadRoomCtx])
 	useEffect(() => {
-		if (!loading) {
+		if (!loading && !didFinishJump.current) {
+			didFinishJump.current = true
 			finishThreadJump(threadRoomCtx, threadRoot, viewRef.current)
 		}
 	}, [loading, threadRoomCtx, threadRoot])
