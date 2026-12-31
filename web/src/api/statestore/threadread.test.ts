@@ -210,22 +210,74 @@ describe("ThreadReadState", () => {
 			evt(501, { timeline_rowid: 51, timestamp: 1700000000000 + 51 * 1000 }),
 		]
 
-		test("keeps older replies read when the room had unread messages", () => {
+		test("keeps older replies read when all unread messages were already loaded", () => {
 			const replies = [evt(100), evt(101)]
 			state.init(replies, 1)
+			state.init([...older(), ...replies], 1)
 			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(1)
-		})
-
-		test("keeps older replies read when the unread count exceeded the loaded timeline", () => {
-			const replies = [evt(100), evt(101)]
-			state.init(replies, 50)
-			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(2)
 		})
 
 		test("keeps older replies read when the room had no unread messages", () => {
 			const replies = [evt(100), evt(101)]
 			state.init(replies, 0)
+			state.init([...older(), ...replies], 0)
 			expect(state.unreadCount("$root", [...older(), ...replies], ME)).toBe(0)
+		})
+	})
+
+	// The room has more unread messages than the first loaded timeline
+	describe("late baseline", () => {
+		const events = () => Array.from({ length: 11 }, (_, index) => evt(index + 1))
+		const loadedFrom = (row: number) => events().filter(item => item.timeline_rowid >= row)
+		const count = (list: MemDBEvent[]) => state.unreadCount("$root", list, ME)
+
+		test("counts 10 unread across two pagination steps and reads the 11th", () => {
+			state.init(loadedFrom(10), 10, true)
+			expect(count(loadedFrom(10))).toBe(2)
+			state.init(loadedFrom(6), 10, true)
+			expect(count(loadedFrom(6))).toBe(6)
+			state.init(events(), 10, true)
+			expect(count(events())).toBe(10)
+			expect(count([evt(1)])).toBe(0)
+			expect(count([evt(2)])).toBe(1)
+		})
+
+		test("does not spend the count on unread events that arrive after the first call", () => {
+			state.init(loadedFrom(10), 4)
+			const later = [...loadedFrom(6), evt(12), evt(13)]
+			state.init(later, 6)
+			// 4 unread at the first call (rows 8 to 11) and the 2 new ones
+			expect(count(later)).toBe(6)
+			expect(count([evt(7)])).toBe(0)
+			expect(count([evt(8)])).toBe(1)
+		})
+
+		test("keeps the first count when the room is marked read between two calls", () => {
+			state.init(loadedFrom(10), 10)
+			state.init(events(), 0)
+			expect(count(events())).toBe(10)
+		})
+
+		test("stops when there is no more history at the first call", () => {
+			state.init(loadedFrom(10), 10, false)
+			state.init(events(), 10, true)
+			expect(count(events())).toBe(2)
+		})
+
+		test("stops when a later call has no more history", () => {
+			state.init(loadedFrom(10), 10, true)
+			state.init(loadedFrom(6), 10, false)
+			state.init(events(), 10, true)
+			expect(count(events())).toBe(6)
+		})
+
+		test("stops for good once all unread messages are counted", () => {
+			state.init(loadedFrom(10), 2, true)
+			// A recount would walk past the two newest events, which no longer count as unread here
+			const changed = events().map(item =>
+				item.timeline_rowid >= 10 ? { ...item, unread_type: UnreadType.None } : item)
+			state.init(changed, 5, true)
+			expect(count(events())).toBe(2)
 		})
 	})
 })
