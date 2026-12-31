@@ -21,6 +21,7 @@ import { getEventThreadRoot } from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MessageComposer from "../composer/MessageComposer.tsx"
 import { RoomContext, RoomContextData, useRoomContext } from "../roomview/roomcontext.ts"
+import { finishThreadJump } from "../util/jumpToEvent.tsx"
 import TimelineEvent from "./TimelineEvent.tsx"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./ThreadView.css"
@@ -35,7 +36,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 	const room = parentRoomCtx.store
 	const [threadRoomCtx] = useState(() => new RoomContextData(room, undefined, threadRoot, parentRoomCtx))
 	const [prevBatch, setPrevBatch] = useState("")
-	const [loading, setLoading] = useState(false)
+	const [loading, setLoading] = useState(true)
 	const [timeline, setTimeline] = useState<MemDBEvent[]>([])
 	const scrollFixRef = useRef<number>(null)
 	const bottomRef = useRef<HTMLDivElement>(null)
@@ -106,6 +107,11 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 		}
 		scrollFixRef.current = null
 	}, [timeline, pending.length, threadRoomCtx])
+	useEffect(() => {
+		if (!loading) {
+			finishThreadJump(threadRoomCtx, threadRoot, viewRef.current)
+		}
+	}, [loading, threadRoomCtx, threadRoot])
 
 	const prependRoot = rootEvent && !prevBatch && !loading
 	const timelineDiv = <div className="timeline-view" ref={viewRef} onScroll={handleScroll}>

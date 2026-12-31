@@ -202,6 +202,7 @@ export class RoomStateStore {
 	#threadListener: ((append?: MemDBEvent[], overwrite?: MemDBEvent) => void) | null = null
 
 	hackyPendingJumpToEventID: EventID | null = null
+	pendingThreadJump: { threadRoot: EventID, evtID: EventID } | null = null
 
 	constructor(meta: DBRoom, private parent: StateStore) {
 		this.roomID = meta.room_id

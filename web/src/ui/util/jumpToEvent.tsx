@@ -34,14 +34,17 @@ const openOffscreenEvent = (roomCtx: RoomContextData, evtID: EventID) => {
 		return
 	}
 	console.info("Opening thread", threadRoot, "to jump to event", evtID)
+	roomCtx.store.pendingThreadJump = { threadRoot, evtID }
 	window.mainScreenContext.setRightPanel({ type: "thread", threadRoot })
-	// Hacky sleep to let the thread load. The thread only loads the newest messages, so older ones need the modal.
-	setTimeout(() => {
-		const threadView = document.querySelector("div.thread-view")
-		if (!threadView || !jumpToVisibleEvent(evtID, threadView)) {
-			openContextModal(roomCtx, evtID)
-		}
-	}, 500)
+}
+
+// Called by the thread view when it has loaded. It only loads the newest messages, so older ones need the modal.
+export const finishThreadJump = (roomCtx: RoomContextData, threadRoot: EventID, threadView: Element | null) => {
+	const jump = roomCtx.store.pendingThreadJump
+	roomCtx.store.pendingThreadJump = null
+	if (jump?.threadRoot === threadRoot && !(threadView && jumpToVisibleEvent(jump.evtID, threadView, roomCtx))) {
+		openContextModal(roomCtx, jump.evtID)
+	}
 }
 
 export const jumpToEvent = (roomCtx: RoomContextData, evtID: EventID, allowRetry: boolean = true) => {
