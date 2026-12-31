@@ -28,7 +28,6 @@ import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
 import {
 	getDisplayname,
-	getEventThreadRoot,
 	getRelatesTo,
 	getThreadRoot,
 	hasSendFailed,
@@ -63,6 +62,7 @@ export interface TimelineEventProps {
 	isFocused?: boolean
 	viewType: TimelineEventViewType
 	receiptFlattening?: EventID[]
+	isAfterThread?: boolean
 }
 
 interface EventReactionsProps {
@@ -112,7 +112,7 @@ const EventURLPreviews = ({ event, room }: {
 }
 
 const TimelineEvent = ({
-	evt, prevEvt, disableMenu, smallReplies, smallThreads, isFocused, viewType, receiptFlattening,
+	evt, prevEvt, disableMenu, smallReplies, smallThreads, isFocused, viewType, receiptFlattening, isAfterThread,
 }: TimelineEventProps) => {
 	const roomCtx = useRoomContext()
 	const client = use(ClientContext)!
@@ -268,8 +268,7 @@ const TimelineEvent = ({
 		&& prevEvt.timestamp + 15 * 60 * 1000 > evt.timestamp
 		&& dateSeparator === null
 		&& !replyAboveMessage
-		// Thread messages are collapsed into their own row in the main timeline
-		&& !(viewType === "timeline" && getEventThreadRoot(prevEvt))
+		&& !isAfterThread
 		&& !isSmallEvent(getBodyType(prevEvt, displayAsRedacted(prevEvt, memberEvt, roomCtx.store)))
 		&& prevPerMessageSender?.id === perMessageSender?.id
 	) {

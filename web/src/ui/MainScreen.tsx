@@ -170,8 +170,10 @@ class ContextFields implements MainScreenContextFields {
 		openEventID?: EventID | null,
 	) {
 		if (openEventID) {
-			if (window.activeRoomContext?.store === room) {
-				jumpToEvent(window.activeRoomContext, openEventID)
+			const roomCtx = window.activeRoomContext
+			if (roomCtx?.store === room) {
+				// Wait for the right panel to close, as the jump may open a thread in it.
+				setTimeout(() => jumpToEvent(roomCtx, openEventID))
 			} else {
 				room.hackyPendingJumpToEventID = openEventID
 			}

@@ -137,6 +137,7 @@ export function renderTimelineList(
 	if (viewType === "timeline" && flattenedPrefs.display_read_receipts) {
 		flattenReceipts(timeline, evt => !hidden.has(evt) && !getEventThreadRoot(evt))
 	}
+	let isAfterThread = false
 	const renderThread = (thread: CollapsedThread) => <ThreadSummary
 		key={`thread-${thread.root}`}
 		thread={thread}
@@ -155,6 +156,7 @@ export function renderTimelineList(
 			}
 			const row = renderThread(thread)
 			prevEvt = entry
+			isAfterThread = true
 			return row
 		}
 		const thisEvt = <TimelineEvent
@@ -166,9 +168,11 @@ export function renderTimelineList(
 			isFocused={focusedEventRowID === entry.rowid}
 			viewType={viewType}
 			receiptFlattening={entry.receipt_flattening}
+			isAfterThread={isAfterThread}
 		/>
 		prevEvt = entry
 		const thread = threads?.get(entry.event_id)
+		isAfterThread = !!thread
 		return thread ? [thisEvt, renderThread(thread)] : thisEvt
 	})
 }

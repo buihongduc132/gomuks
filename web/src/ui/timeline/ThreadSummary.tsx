@@ -13,7 +13,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
-import { use, useEffect, useId, useState } from "react"
+import { use, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { getAvatarThumbnailURL } from "@/api/media.ts"
 import { applyPerMessageSender, maybeRedactMemberEvent, useRoomMember } from "@/api/statestore"
 import type { MemDBEvent } from "@/api/types"
@@ -84,12 +84,21 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 	const mainScreen = use(MainScreenContext)
 	const [isPeeking, setPeeking] = useState(false)
 	const peekID = useId()
+	const summaryRef = useRef<HTMLDivElement>(null)
 	const isReading = isOpen || isPeeking
 	useEffect(() => {
 		if (isReading) {
 			room.threadRead.markRead(root, replies)
 		}
 	}, [isReading, room, root, replies])
+
+	useLayoutEffect(() => {
+		if (isPeeking) {
+			// The replies are added below the row, so they may be outside the view and the view isn't at the bottom.
+			summaryRef.current?.scrollIntoView({ block: "nearest" })
+			roomCtx.scrolledToBottom = false
+		}
+	}, [isPeeking, roomCtx])
 
 	const unreadCount = isReading ? 0 : room.threadRead.unreadCount(root, replies, client.userID)
 	const failedCount = replies.filter(hasSendFailed).length
@@ -99,7 +108,7 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 		&& (!prevEvt || !isSameDay(firstReplyDate, newSafeDate(prevEvt.timestamp)))
 	return <>
 		{needsDateSeparator && <DateSeparator date={firstReplyDate}/>}
-		<div className="thread-summary">
+		<div className="thread-summary" ref={summaryRef}>
 			{!rootVisible && <ReplyIDBody
 				roomCtx={roomCtx}
 				eventID={root}
@@ -118,7 +127,7 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 					<span className="reply-count">{replyCount}</span>
 					{unreadCount > 0 && <span className="unread-count">{unreadCount} new</span>}
 					{failedCount > 0 && <span className="failed-count">{failedCount} failed</span>}
-					<LastReplyTime evt={replies[replies.length - 1]}/>
+					<LastReplyTime evt={replies.findLast(evt => !evt.pending) ?? replies[replies.length - 1]}/>
 					<span className="view-thread">View thread ›</span>
 				</button>
 				<button
