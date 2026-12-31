@@ -85,15 +85,15 @@
 ## Tasks
 Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestrator) → merge → review → verify.
 
-- [ ] **T0 Scaffold** [U4] — contract files with final signatures, bodies throw. Commit.
-- [ ] **T1 Helpers** [U2] — REUSE/MOVE `reltime.ts` (`refactor:` commit), `isSameDay`, `getEventThreadRoot`, `DateSeparator` (MOVE). Tests: `web/src/util/reltime.test.ts`, `datetime.test.ts`, `validation.test.ts`.
-- [ ] **T2 Grouping + read state** [U2][U3] — `threads.ts`, `threadread.ts`. Tests beside each file.
-- [ ] **T3 Row + wiring** [U2][U3] — `ThreadSummary.tsx/.css`, `timelineutil.tsx`, `TimelineView.tsx` passes `openThread` from `mainScreen.currentRightPanel`, `TimelineEvent.tsx` same-sender rule, preference text. Tests: `ThreadSummary.test.tsx`, `timelineutil.test.tsx`.
-- [ ] **T4 Jump** [U2] — `jumpToEvent.tsx`. Tests: extend `jumpToEvent.test.tsx`.
-- [ ] **T4b Composer targets** [U2] — `composertargets.ts` + 4 call sites in `MessageComposer.tsx` (1088 lines, must shrink). Without it the reply and edit keys select collapsed replies and the message leaves the channel. Tests: `composertargets.test.ts`.
-- [ ] **T4c Receipts of undrawn events update live** [U2] — `useReadReceipts`, `flattenReceipts`. Collapsing sends far more receipts through this path; before, a reader's avatar vanished until a remount. Tests: extend `hooks.test.tsx`, `timelineutil.test.tsx`.
-- [ ] **T4d**: findings of the live preview + plan review [U2] — `findHiddenEvents` in `timelineutil.tsx`, pending events in `ThreadView.tsx`, `isInThread`, late unread baseline. Tests: `timelineutil.test.tsx`, `threadread.test.ts`, `composertargets.test.ts`, `room.test.ts`, `ThreadView.test.tsx`.
-- [ ] **T4e**: findings of the code review @383dbbce, reproduced on live data [U2][U3] — permalink jump in the open room, peek at the bottom, scroll position when history loads, same-sender after a thread row, time of the last reply. Tests: `scrollanchor.test.ts`, `ThreadSummary.test.tsx`, `timelineutil.test.tsx`, `TimelineEvent.test.tsx`, `MainScreen` jump.
+- [x] **T0 Scaffold** [U4] — contract files with final signatures, bodies throw. Commit.
+- [x] **T1 Helpers** [U2] — REUSE/MOVE `reltime.ts` (`refactor:` commit), `isSameDay`, `getEventThreadRoot`, `DateSeparator` (MOVE). Tests: `web/src/util/reltime.test.ts`, `datetime.test.ts`, `validation.test.ts`.
+- [x] **T2 Grouping + read state** [U2][U3] — `threads.ts`, `threadread.ts`. Tests beside each file.
+- [x] **T3 Row + wiring** [U2][U3] — `ThreadSummary.tsx/.css`, `timelineutil.tsx`, `TimelineView.tsx` passes `openThread` from `mainScreen.currentRightPanel`, `TimelineEvent.tsx` same-sender rule, preference text. Tests: `ThreadSummary.test.tsx`, `timelineutil.test.tsx`.
+- [x] **T4 Jump** [U2] — `jumpToEvent.tsx`. Tests: extend `jumpToEvent.test.tsx`.
+- [x] **T4b Composer targets** [U2] — `composertargets.ts` + 4 call sites in `MessageComposer.tsx` (1088 lines, must shrink). Without it the reply and edit keys select collapsed replies and the message leaves the channel. Tests: `composertargets.test.ts`.
+- [x] **T4c Receipts of undrawn events update live** [U2] — `useReadReceipts`, `flattenReceipts`. Collapsing sends far more receipts through this path; before, a reader's avatar vanished until a remount. Tests: extend `hooks.test.tsx`, `timelineutil.test.tsx`.
+- [x] **T4d**: findings of the live preview + plan review [U2] — `findHiddenEvents` in `timelineutil.tsx`, pending events in `ThreadView.tsx`, `isInThread`, late unread baseline. Tests: `timelineutil.test.tsx`, `threadread.test.ts`, `composertargets.test.ts`, `room.test.ts`, `ThreadView.test.tsx`.
+- [x] **T4e**: findings of the code review @383dbbce, reproduced on live data [U2][U3] — permalink jump in the open room, peek at the bottom, scroll position when history loads, same-sender after a thread row, time of the last reply. Tests: `scrollanchor.test.ts`, `ThreadSummary.test.tsx`, `timelineutil.test.tsx`, `TimelineEvent.test.tsx`, `MainScreen` jump.
 - [ ] **T5 Local gate + merge** [U6] — full vitest, `tsc -b --noEmit`, eslint on touched files, all in pueue `gomuks:web-test`; merge to `main`, re-run on `main`, push.
 - [ ] **T6 Back-port + deploy** [U6]
   1. Fork branch `backport/v0.2607-slack-threads` = tag `v0.2607.0` + commit "prod patches" (the 5 patches the build script applies) + the feature: `git diff <base>..<feature> -- web/src` without tests, applied `--3way`; conflicts solved by hand; `EncryptionSettings.tsx` imports `reltime.ts` there too. Push the branch and keep it: the vendor patch names its SHAs.
@@ -241,4 +241,6 @@ Independent review (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/pla
 | code review @383dbbce | 1 MUST, 2 SHOULD, 4 NIT; first 5 taken as T4e. Not taken: reply keys in an old thread's composer (unchanged behaviour), cap of 50 peeked replies (changes the agreed peek) |
 | code review of T4e @8a6ab1a4 | 1 MUST (no follow after a collapsed peek), 2 SHOULD (open peek is one anchor, timer after a room switch); all taken |
 | back-port gate | the earlier 462/462 was invalid (copy filter `test` matched `statestore`); real: 481/492, 10 of the 11 fail the same way on v0.2607.0 without the feature (missing upstream functions), 1 is a fixture without `meta` and passes with it |
+| RED 4 / GREEN 4 (T4e) | separate agent `f51dc1d5`..`940b1833`; 1412/1412 @4855f49b, tsc + eslint clean |
+| live preview 2 (back-port d3abd089, mark-read blocked, 3 rooms) | permalink jump OK with panel closed and open; peek on last row visible; follow state = real position after peek; text being read moves 0 px on history loads (only at the scroll limit up to 22 px); open peek with 87 older replies added: 0 px |
 | live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
