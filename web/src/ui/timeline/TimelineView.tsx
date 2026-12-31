@@ -18,7 +18,9 @@ import { ScaleLoader } from "react-spinners"
 import { usePreferences, useRoomTimeline } from "@/api/statestore"
 import useFocus from "@/util/focus.ts"
 import ClientContext from "../ClientContext.ts"
+import MainScreenContext from "../MainScreenContext.ts"
 import { useRoomContext } from "../roomview/roomcontext.ts"
+import { ScrollAnchors, getScrollAnchors, isAtBottom, restoreScroll } from "./scrollanchor.ts"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./TimelineView.css"
 
@@ -39,22 +41,23 @@ const TimelineView = () => {
 	const timelineViewRef = useRef<HTMLDivElement>(null)
 	const prevOldestTimelineRow = useRef(0)
 	const oldestTimelineRow = timeline[0]?.timeline_rowid
-	const oldScrollHeight = useRef(0)
+	const scrollAnchors = useRef<ScrollAnchors>(new Map())
 	const focused = useFocus()
 	usePreferences(client.store, room) // We pass the preference object to renderTimelineList
+	const rightPanel = use(MainScreenContext).currentRightPanel
+	const openThread = rightPanel?.type === "thread" ? rightPanel.threadRoot : undefined
+	room.threadRead.init(timeline, room.meta.current.unread_messages)
 
 	// When the user scrolls the timeline manually, remember if they were at the bottom,
 	// so that we can keep them at the bottom when new events are added.
 	const handleScroll = () => {
-		if (!timelineViewRef.current) {
-			return
+		if (timelineViewRef.current) {
+			roomCtx.scrolledToBottom = isAtBottom(timelineViewRef.current)
 		}
-		const timelineView = timelineViewRef.current
-		roomCtx.scrolledToBottom = timelineView.scrollTop + timelineView.clientHeight + 1 >= timelineView.scrollHeight
 	}
-	// Save the scroll height prior to updating the timeline, so that we can adjust the scroll position if needed.
-	if (timelineViewRef.current) {
-		oldScrollHeight.current = timelineViewRef.current.scrollHeight
+	// Save the visible rows prior to updating the timeline, so that we can adjust the scroll position if needed.
+	if (timelineViewRef.current && !roomCtx.scrolledToBottom) {
+		scrollAnchors.current = getScrollAnchors(timelineViewRef.current)
 	}
 	useLayoutEffect(() => {
 		const bottomRef = roomCtx.timelineBottomRef
@@ -63,7 +66,7 @@ const TimelineView = () => {
 			bottomRef.current.scrollIntoView()
 		} else if (timelineViewRef.current && prevOldestTimelineRow.current > (timeline[0]?.timeline_rowid ?? 0)) {
 			// When new entries are added to the top of the timeline, scroll down to keep the same position
-			timelineViewRef.current.scrollTop += timelineViewRef.current.scrollHeight - oldScrollHeight.current
+			restoreScroll(timelineViewRef.current, scrollAnchors.current)
 		}
 		prevOldestTimelineRow.current = timeline[0]?.timeline_rowid ?? 0
 	}, [client.userID, roomCtx, timeline])
@@ -119,7 +122,7 @@ const TimelineView = () => {
 		</div>
 		<div className="timeline-list">
 			<div className="timeline-top-ref" ref={topRef}/>
-			{renderTimelineList("timeline", timeline, room.preferences)}
+			{renderTimelineList("timeline", timeline, room.preferences, { openThread })}
 			<div className="timeline-bottom-ref" ref={bottomRef}/>
 		</div>
 	</div>

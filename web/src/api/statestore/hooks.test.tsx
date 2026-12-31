@@ -9,27 +9,23 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
-import { act } from "react"
-import { createRoot, type Root } from "react-dom/client"
-import { createElement, useMemo } from "react"
+import { act, createElement } from "react"
+import { type Root, createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-
-vi.mock("@/api/client.ts", () => ({
-	default: class MockClient {
-		capabilities = { current: null }
-		fetchCapabilities = vi.fn()
-		requestMemberEvent = vi.fn().mockReturnValue(null)
-	},
-}))
-
 import Client from "@/api/client.ts"
+import { NonNullCachedEventDispatcher } from "@/util/eventdispatcher.ts"
+import type { DBRoom, RawDBEvent } from "../types"
+import { RoomNameQuality, UnreadType } from "../types"
 import {
 	applyPerMessageSender,
 	maybeRedactMemberEvent,
 	useAccountData,
+	useBotCommands,
+	useCapabilities,
 	useCustomEmojis,
-	usePreferences,
+	useMultipleRoomMembers,
 	usePreference,
+	usePreferences,
 	useReadReceipts,
 	useRoomAccountData,
 	useRoomEvent,
@@ -41,15 +37,17 @@ import {
 	useRoomTyping,
 	useSpaceEdges,
 	useSubscribedPacks,
-	useBotCommands,
-	useCapabilities,
-	useMultipleRoomMembers,
 } from "./hooks.ts"
-import { RoomStateStore } from "./room.ts"
 import { StateStore } from "./main.ts"
-import { NonNullCachedEventDispatcher } from "@/util/eventdispatcher.ts"
-import type { DBRoom, RawDBEvent } from "../types"
-import { RoomNameQuality, UnreadType } from "../types"
+import { RoomStateStore } from "./room.ts"
+
+vi.mock("@/api/client.ts", () => ({
+	default: class MockClient {
+		capabilities = { current: null }
+		fetchCapabilities = vi.fn()
+		requestMemberEvent = vi.fn().mockReturnValue(null)
+	},
+}))
 
 beforeEach(() => {
 	(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -101,7 +99,7 @@ function makeStoreAndRoom() {
 
 describe("maybeRedactMemberEvent", () => {
 	test("passes through normal member content", () => {
-		const evt = { content: { membership: "join", displayname: "X" } } as never
+		const evt = { content: { membership: "join", displayname: "X" }} as never
 		expect(maybeRedactMemberEvent(evt)).toEqual({ membership: "join", displayname: "X" })
 	})
 
@@ -121,7 +119,7 @@ describe("maybeRedactMemberEvent", () => {
 	test("leave event without displayname falls back to prev_content", () => {
 		const evt = {
 			content: { membership: "leave" },
-			unsigned: { prev_content: { membership: "join", displayname: "Old Name" } },
+			unsigned: { prev_content: { membership: "join", displayname: "Old Name" }},
 		} as never
 		expect(maybeRedactMemberEvent(evt)).toEqual({ membership: "join", displayname: "Old Name" })
 	})
@@ -207,7 +205,7 @@ describe("hooks", () => {
 
 	test("useCapabilities fetches and returns capabilities", () => {
 		const client = new Client()
-		client.capabilities = new NonNullCachedEventDispatcher({ client_versions: [] })
+		client.capabilities = new NonNullCachedEventDispatcher({ client_versions: []})
 		let result: unknown
 		function Test() {
 			result = useCapabilities(client)
@@ -215,7 +213,7 @@ describe("hooks", () => {
 		}
 		act(() => root.render(createElement(Test)))
 		expect(client.fetchCapabilities).toHaveBeenCalled()
-		expect(result).toEqual({ client_versions: [] })
+		expect(result).toEqual({ client_versions: []})
 	})
 
 	test("useRoomState returns state event", () => {
@@ -469,8 +467,8 @@ describe("hooks", () => {
 		const { room } = makeStoreAndRoom()
 		room.applyEvent(makeEvent({ rowid: 1, timeline_rowid: 10 }))
 		room.applyReceipts(
-				[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
-				"$evt:example.com", false,
+			[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
+			"$evt:example.com", false,
 		)
 		let result: unknown
 		function Test() {
@@ -486,12 +484,12 @@ describe("hooks", () => {
 		room.applyEvent(makeEvent({ rowid: 1, timeline_rowid: 10 }))
 		room.applyEvent(makeEvent({ rowid: 2, timeline_rowid: 20, event_id: "$evt2:example.com" }))
 		room.applyReceipts(
-				[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
-				"$evt:example.com", false,
+			[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
+			"$evt:example.com", false,
 		)
 		room.applyReceipts(
-				[{ user_id: "@b:example.com", receipt_type: "m.read", event_id: "$evt2:example.com", timestamp: 2 }],
-				"$evt2:example.com", false,
+			[{ user_id: "@b:example.com", receipt_type: "m.read", event_id: "$evt2:example.com", timestamp: 2 }],
+			"$evt2:example.com", false,
 		)
 		let result: unknown
 		function Test() {
@@ -514,11 +512,96 @@ describe("hooks", () => {
 		expect((result as unknown[]).length).toBe(0)
 		act(() => {
 			room.applyReceipts(
-					[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
+				[{ user_id: "@a:example.com", receipt_type: "m.read", event_id: "$evt:example.com", timestamp: 1 }],
 				"$evt:example.com", false,
 			)
 		})
 		expect((result as unknown[]).length).toBe(1)
+	})
+
+	describe("useReadReceipts with extra events", () => {
+		type TestEventID = `$${string}`
+
+		function makeRoomWithEvents() {
+			const { room } = makeStoreAndRoom()
+			for (const [index, name] of ["evt", "evt2", "evt3"].entries()) {
+				room.applyEvent(makeEvent({
+					rowid: index + 1,
+					timeline_rowid: (index + 1) * 10,
+					event_id: `$${name}:example.com`,
+				}))
+			}
+			return room
+		}
+
+		const receive = (room: RoomStateStore, userID: `@${string}`, evtID: TestEventID) => room.applyReceipts(
+			[{ user_id: userID, receipt_type: "m.read", event_id: evtID, timestamp: 1 }], evtID, false,
+		)
+
+		let result: { user_id: string }[]
+		const readers = () => result.map(receipt => receipt.user_id)
+
+		function Receipts({ room, extra }: { room: RoomStateStore, extra?: TestEventID[] }) {
+			result = useReadReceipts(room, "$evt:example.com", extra)
+			return null
+		}
+
+		test("updates when a receipt arrives on an extra event", () => {
+			const room = makeRoomWithEvents()
+			const extra: TestEventID[] = ["$evt2:example.com"]
+			act(() => root.render(createElement(Receipts, { room, extra })))
+			expect(readers()).toEqual([])
+			act(() => {
+				receive(room, "@a:example.com", "$evt2:example.com")
+			})
+			expect(readers()).toEqual(["@a:example.com"])
+		})
+
+		test("drops a receipt that moves away from an extra event", () => {
+			const room = makeRoomWithEvents()
+			receive(room, "@a:example.com", "$evt2:example.com")
+			const extra: TestEventID[] = ["$evt2:example.com"]
+			act(() => root.render(createElement(Receipts, { room, extra })))
+			expect(readers()).toEqual(["@a:example.com"])
+			act(() => {
+				receive(room, "@a:example.com", "$evt3:example.com")
+			})
+			expect(readers()).toEqual([])
+		})
+
+		test("recomputes when the extra events change", () => {
+			const room = makeRoomWithEvents()
+			receive(room, "@a:example.com", "$evt2:example.com")
+			receive(room, "@b:example.com", "$evt3:example.com")
+			act(() => root.render(createElement(Receipts, { room })))
+			expect(readers()).toEqual([])
+			act(() => root.render(createElement(Receipts, { room, extra: ["$evt2:example.com"]})))
+			expect(readers()).toEqual(["@a:example.com"])
+			act(() => root.render(createElement(Receipts, { room, extra: ["$evt3:example.com"]})))
+			expect(readers()).toEqual(["@b:example.com"])
+			act(() => root.render(createElement(Receipts, { room })))
+			expect(readers()).toEqual([])
+		})
+
+		test("does not loop on an array that is new on every render", () => {
+			const room = makeRoomWithEvents()
+			receive(room, "@a:example.com", "$evt2:example.com")
+			let renders = 0
+			function Inline() {
+				// Stop a runaway loop so that the test fails instead of hanging
+				if (++renders > 50) {
+					throw new Error("render loop")
+				}
+				result = useReadReceipts(room, "$evt:example.com", ["$evt2:example.com"])
+				return null
+			}
+			act(() => root.render(createElement(Inline)))
+			act(() => {
+				receive(room, "@b:example.com", "$evt2:example.com")
+			})
+			expect(readers()).toEqual(["@a:example.com", "@b:example.com"])
+			expect(renders).toBeLessThan(10)
+		})
 	})
 
 	test("useRoomMember returns member event when present", () => {

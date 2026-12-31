@@ -21,11 +21,18 @@ import {
 	maybeRedactMemberEvent,
 	useRoomMember,
 } from "@/api/statestore"
-import { MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
-import { formatDate, formatFullTime, formatShortTime, newSafeDate } from "@/util/datetime.ts"
+import { EventID, MemDBEvent, URLPreview as URLPreviewType, UnreadType } from "@/api/types"
+import { formatFullTime, formatShortTime, isSameDay, newSafeDate } from "@/util/datetime.ts"
 import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
-import { getDisplayname, getRelatesTo, getThreadRoot, isEventID, isThread } from "@/util/validation.ts"
+import {
+	getDisplayname,
+	getRelatesTo,
+	getThreadRoot,
+	hasSendFailed,
+	isEventID,
+	isThread,
+} from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { EventFullMenu, EventHoverMenu, MenuPositioner } from "../menu"
@@ -34,6 +41,7 @@ import { useRoomContext } from "../roomview/roomcontext.ts"
 import URLPreview from "../urlpreview/URLPreview.tsx"
 import { jumpToEventInView } from "../util/jumpToEvent.tsx"
 import { useHorizontalSwipe } from "../util/swipe.ts"
+import DateSeparator from "./DateSeparator.tsx"
 import ReadReceipts from "./ReadReceipts.tsx"
 import { ReplyBody, ReplyIDBody } from "./ReplyBody.tsx"
 import { ContentErrorBoundary, HiddenEvent, getBodyType, getPerMessageProfile, isSmallEvent } from "./content"
@@ -52,6 +60,8 @@ export interface TimelineEventProps {
 	smallReplies?: boolean
 	smallThreads?: boolean
 	viewType: TimelineEventViewType
+	receiptFlattening?: EventID[]
+	isAfterThread?: boolean
 }
 
 interface EventReactionsProps {
@@ -76,7 +86,7 @@ const EventReactions = ({ reactions, onRereact }: EventReactionsProps) => {
 }
 
 const EventSendStatus = ({ evt }: { evt: MemDBEvent }) => {
-	if (evt.send_error && evt.send_error !== "not sent") {
+	if (hasSendFailed(evt)) {
 		return <div className="event-send-status error" title={evt.send_error}><ErrorIcon/></div>
 	} else if (evt.event_id.startsWith("~")) {
 		return <div title="Waiting for /send to return" className="event-send-status sending"><PendingIcon/></div>
@@ -101,7 +111,7 @@ const EventURLPreviews = ({ event, room }: {
 }
 
 const TimelineEvent = ({
-	evt, prevEvt, disableMenu, smallReplies, smallThreads, viewType,
+	evt, prevEvt, disableMenu, smallReplies, smallThreads, viewType, receiptFlattening, isAfterThread,
 }: TimelineEventProps) => {
 	const roomCtx = useRoomContext()
 	const client = use(ClientContext)!
@@ -253,19 +263,8 @@ const TimelineEvent = ({
 	const showInitialDateSeparator = viewType === "timeline" || viewType === "thread"
 		|| viewType === "context" || viewType === "notifications"
 	const prevEvtDate = prevEvt ? newSafeDate(prevEvt.timestamp) : null
-	if (
-		(showInitialDateSeparator && !prevEvt)
-		|| (prevEvtDate && (
-			eventTS.getDate() !== prevEvtDate.getDate() ||
-			eventTS.getMonth() !== prevEvtDate.getMonth() ||
-			eventTS.getFullYear() !== prevEvtDate.getFullYear()
-		))
-	) {
-		dateSeparator = <div className="date-separator">
-			<hr role="none"/>
-			{formatDate(eventTS)}
-			<hr role="none"/>
-		</div>
+	if ((showInitialDateSeparator && !prevEvt) || (prevEvtDate && !isSameDay(eventTS, prevEvtDate))) {
+		dateSeparator = <DateSeparator date={eventTS}/>
 	}
 	const isSmallBodyType = isSmallEvent(BodyType)
 	let replyAboveMessage: JSX.Element | null = null
@@ -305,6 +304,7 @@ const TimelineEvent = ({
 		&& prevEvt.timestamp + 15 * 60 * 1000 > evt.timestamp
 		&& dateSeparator === null
 		&& !replyAboveMessage
+		&& !isAfterThread
 		&& !isSmallEvent(getBodyType(prevEvt, displayAsRedacted(prevEvt, memberEvt, roomCtx.store)))
 		&& prevPerMessageSender?.id === perMessageSender?.id
 	) {
@@ -398,7 +398,7 @@ const TimelineEvent = ({
 				<BodyType room={roomCtx.store} sender={memberEvt} event={evt}/>
 				{!isSmallBodyType && !isRedacted && <EventURLPreviews room={roomCtx.store} event={evt}/>}
 			</ContentErrorBoundary>
-			{evt.send_error && evt.send_error !== "not sent" ? <div className="event-send-error">
+			{hasSendFailed(evt) ? <div className="event-send-error">
 				{evt.send_error}
 			</div> : null}
 			{(viewType !== "edit-history" && editEventTS) ? <div
@@ -413,7 +413,7 @@ const TimelineEvent = ({
 		{!evt.event_id.startsWith("~")
 			&& roomCtx.store.preferences.display_read_receipts
 			&& viewType === "timeline"
-			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={evt.receipt_flattening} /> : null}
+			? <ReadReceipts room={roomCtx.store} eventID={evt.event_id} extraEvents={receiptFlattening} /> : null}
 		{evt.sender === client.userID && evt.transaction_id && viewType !== "edit-history"
 			? <EventSendStatus evt={evt}/> : null}
 	</div>

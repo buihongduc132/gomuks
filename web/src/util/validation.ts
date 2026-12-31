@@ -62,6 +62,26 @@ export function getThreadRoot(rel: RelatesTo | undefined): EventID | undefined {
 	return rel?.rel_type === "m.thread" && isEventID(rel.event_id) ? rel.event_id : undefined
 }
 
+// The relation in the content is lost when an event is redacted, but the database columns are not.
+export function getEventThreadRoot(evt?: MemDBEvent | null): EventID | undefined {
+	return getThreadRoot(getRelatesTo(evt))
+		?? getThreadRoot({ rel_type: evt?.relation_type, event_id: evt?.relates_to })
+}
+
+// The event that an edit, reaction or redaction applies to. Not defined for messages, incl. thread messages.
+export function getActivityTarget(evt: MemDBEvent): EventID | undefined {
+	const isMessage = evt.type === "m.room.message" || evt.type === "m.sticker"
+	if (getEventThreadRoot(evt) || (isMessage && evt.relation_type !== "m.replace")) {
+		return undefined
+	}
+	return evt.relates_to ?? evt.content.redacts
+}
+
+// "not sent" means that the event is still being sent.
+export function hasSendFailed(evt: MemDBEvent): boolean {
+	return !!evt.send_error && evt.send_error !== "not sent"
+}
+
 export function isThread(rel: RelatesTo | undefined): boolean {
 	return !!getThreadRoot(rel)
 }

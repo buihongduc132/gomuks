@@ -89,6 +89,7 @@ mise run deploy-status   # show manifests (mode/commit/branch/time)
 - Config parity: `gomuks-dev` reads prod config `~/.config/gomuks` + data `~/.local/share/gomuks` unchanged.
 - Isolated run: `GOMUKS_ROOT=~/.local/share/gomuks-dev gomuks-dev`
 - Previous version kept as `<bin>.bak`; manifest `<bin>.manifest.json` beside bin.
+- ⚠ The live web UI (bhd-main2 `:48311`) is built by `chat-stack` from upstream `v0.2607.0` + `vendor-patches/gomuks-*.patch`, not from this `main`: a web feature also needs a back-port branch + patch. See `flow/lesson_learn/2026-12-31_slack-threads-live-preview-and-two-repo-deploy.md`.
 - ⚠ Don't run `gomuks-dev` daemon while prod daemon runs — same sqlite DB (`_txlock=immediate`) conflicts.
 
 ## Gotchas
@@ -113,5 +114,6 @@ mise run deploy-status   # show manifests (mode/commit/branch/time)
 |------|------|
 | Hotkey implementation plan | `flow/intentions/configurable-hotkeys.md` |
 | Reply-select hotkey | `flow/intentions/reply-hotkey.md` |
+| Slack-like threads (plan, contract) | `flow/plans/2026-12-30_slack-like-threads.md` |
 | Upstream docs | https://docs.mau.fi/gomuks/ |
 | Matrix room | #gomuks:gomuks.app |

@@ -27,3 +27,5 @@ export const newSafeDate = (val: number) => {
 	}
 	return date
 }
+export const isSameDay = (a: Date, b: Date): boolean =>
+	a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()

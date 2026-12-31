@@ -15,11 +15,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ScaleLoader } from "react-spinners"
-import { usePreferences, useRoomEvent } from "@/api/statestore"
+import { usePreferences, useRoomEvent, useRoomTimeline } from "@/api/statestore"
 import { EventID, MemDBEvent } from "@/api/types"
+import { getEventThreadRoot } from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MessageComposer from "../composer/MessageComposer.tsx"
 import { RoomContext, RoomContextData, useRoomContext } from "../roomview/roomcontext.ts"
+import { finishThreadJump } from "../util/jumpToEvent.tsx"
 import TimelineEvent from "./TimelineEvent.tsx"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./ThreadView.css"
@@ -34,13 +36,18 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 	const room = parentRoomCtx.store
 	const [threadRoomCtx] = useState(() => new RoomContextData(room, undefined, threadRoot, parentRoomCtx))
 	const [prevBatch, setPrevBatch] = useState("")
-	const [loading, setLoading] = useState(false)
+	const [loading, setLoading] = useState(true)
 	const [timeline, setTimeline] = useState<MemDBEvent[]>([])
 	const scrollFixRef = useRef<number>(null)
 	const bottomRef = useRef<HTMLDivElement>(null)
 	const viewRef = useRef<HTMLDivElement>(null)
+	const didFinishJump = useRef(false)
+	const closedJump = useRef<typeof room.pendingThreadJump>(null)
 	usePreferences(client.store, room)
 	const rootEvent = useRoomEvent(room, threadRoot)
+	const pending = useRoomTimeline(room).filter(evt =>
+		evt?.pending && getEventThreadRoot(evt) === threadRoot && !timeline.some(({ rowid }) => rowid === evt.rowid))
+	const shownTimeline = [...timeline, ...pending]
 	client.requestEvent(room, threadRoot)
 
 	useEffect(() => {
@@ -49,6 +56,17 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 			window.removeEventListener("resize", threadRoomCtx.scrollToBottom)
 		}
 	}, [threadRoomCtx])
+	useEffect(() => {
+		// Closing the view drops its jump. It's only restored when StrictMode runs this effect twice.
+		room.pendingThreadJump ??= closedJump.current
+		closedJump.current = null
+		return () => {
+			if (room.pendingThreadJump?.threadRoot === threadRoot) {
+				closedJump.current = room.pendingThreadJump
+				room.pendingThreadJump = null
+			}
+		}
+	}, [room, threadRoot])
 	useEffect(() => {
 		setLoading(true)
 		setTimeline([])
@@ -101,7 +119,13 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 			viewRef.current.scrollTop += viewRef.current.scrollHeight - scrollFixRef.current
 		}
 		scrollFixRef.current = null
-	}, [timeline, threadRoomCtx])
+	}, [timeline, pending.length, threadRoomCtx])
+	useEffect(() => {
+		if (!loading && !didFinishJump.current) {
+			didFinishJump.current = true
+			finishThreadJump(threadRoomCtx, threadRoot, viewRef.current)
+		}
+	}, [loading, threadRoomCtx, threadRoot])
 
 	const prependRoot = rootEvent && !prevBatch && !loading
 	const timelineDiv = <div className="timeline-view" ref={viewRef} onScroll={handleScroll}>
@@ -119,7 +143,7 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 				smallReplies={room.preferences.small_replies}
 				viewType="thread"
 			/> : null}
-			{renderTimelineList("thread", timeline, room.preferences, {
+			{renderTimelineList("thread", shownTimeline, room.preferences, {
 				prevEventOverride: prependRoot ? rootEvent : undefined,
 			})}
 			<div className="timeline-bottom-ref" ref={bottomRef}/>

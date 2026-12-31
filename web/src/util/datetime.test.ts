@@ -13,8 +13,8 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
-import { describe, expect, test } from "vitest"
-import { formatDate, formatFullTime, formatShortTime, newSafeDate } from "./datetime"
+import { afterEach, describe, expect, test, vi } from "vitest"
+import { formatDate, formatFullTime, formatShortTime, isSameDay, newSafeDate } from "./datetime"
 
 describe("formatShortTime", () => {
 	test("pads single-digit hours and minutes", () => {
@@ -56,5 +56,32 @@ describe("newSafeDate", () => {
 	test("returns epoch for an invalid timestamp", () => {
 		expect(+newSafeDate(NaN)).toBe(0)
 		expect(+newSafeDate(Infinity)).toBe(0)
+	})
+})
+
+describe("isSameDay", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs()
+	})
+
+	test("is true for two times on one day", () => {
+		expect(isSameDay(new Date(2026, 0, 2, 0, 0), new Date(2026, 0, 2, 23, 59))).toBe(true)
+	})
+
+	test("is false across midnight", () => {
+		expect(isSameDay(new Date(2026, 0, 2, 23, 59), new Date(2026, 0, 3, 0, 0))).toBe(false)
+	})
+
+	test("is false for the same day number in another month or year", () => {
+		expect(isSameDay(new Date(2026, 0, 2), new Date(2026, 1, 2))).toBe(false)
+		expect(isSameDay(new Date(2026, 0, 2), new Date(2027, 0, 2))).toBe(false)
+	})
+
+	test("compares the local date, not the UTC date", () => {
+		vi.stubEnv("TZ", "Asia/Tokyo")
+		// Same UTC date, different dates in Tokyo (UTC+9)
+		expect(isSameDay(new Date(Date.UTC(2026, 0, 2, 14, 0)), new Date(Date.UTC(2026, 0, 2, 16, 0)))).toBe(false)
+		// Different UTC dates, same date in Tokyo
+		expect(isSameDay(new Date(Date.UTC(2026, 0, 2, 16, 0)), new Date(Date.UTC(2026, 0, 3, 1, 0)))).toBe(true)
 	})
 })

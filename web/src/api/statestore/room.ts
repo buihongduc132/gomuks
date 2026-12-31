@@ -19,7 +19,7 @@ import { EventDispatcher, NonNullCachedEventDispatcher } from "@/util/eventdispa
 import { getUserLevel } from "@/util/powerlevel.ts"
 import toSearchableString from "@/util/searchablestring.ts"
 import Subscribable, { MultiSubscribable, NoDataSubscribable } from "@/util/subscribable.ts"
-import { getDisplayname, getRelatesTo, getServerName, getThreadRoot } from "@/util/validation.ts"
+import { getDisplayname, getEventThreadRoot, getServerName } from "@/util/validation.ts"
 import {
 	ContentURI,
 	DBReceipt,
@@ -50,6 +50,7 @@ import FakeCommands from "../types/fakecommands.ts"
 import StandardCommands from "../types/stdcommands.json"
 import type StateCache from "./cache.ts"
 import type { StateStore } from "./main.ts"
+import { ThreadReadState } from "./threadread.ts"
 
 function arraysAreEqual<T>(arr1?: T[], arr2?: T[]): boolean {
 	if (!arr1 || !arr2) {
@@ -124,11 +125,7 @@ const collator = new Intl.Collator()
 const UNSENT_TIMELINE_ROWID_BASE = 1000000000000000
 
 function isInThread(evt: MemDBEvent, threadRoot?: EventID | null): boolean {
-	if (!threadRoot) {
-		return false
-	}
-	const expectedRoot = getThreadRoot(getRelatesTo(evt))
-	return !!expectedRoot && expectedRoot === threadRoot
+	return !!threadRoot && getEventThreadRoot(evt) === threadRoot
 }
 
 export const fakeGomuksSender: UserID = "@gomuks"
@@ -195,6 +192,7 @@ export class RoomStateStore {
 	paginating = false
 	paginationRequestedForRow = -1
 	readUpToRow = -1
+	readonly threadRead = new ThreadReadState()
 	hasMoreHistory = true
 	activeWidgets = new Set<string>()
 	hidden = false
@@ -204,6 +202,7 @@ export class RoomStateStore {
 	#threadListener: ((append?: MemDBEvent[], overwrite?: MemDBEvent) => void) | null = null
 
 	hackyPendingJumpToEventID: EventID | null = null
+	pendingThreadJump: { threadRoot: EventID, evtID: EventID } | null = null
 
 	constructor(meta: DBRoom, private parent: StateStore) {
 		this.roomID = meta.room_id
