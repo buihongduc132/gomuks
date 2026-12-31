@@ -35,10 +35,10 @@ beforeEach(() => {
 	} as never)
 })
 
-// Adds an event to the end of the room timeline
-function add(id: EventID, overrides: Partial<RawDBEvent> = {}): MemDBEvent {
+// Stores an event of the room without putting it into the loaded timeline
+function addUnloaded(id: EventID, overrides: Partial<RawDBEvent> = {}): MemDBEvent {
 	const row = nextRow++
-	const evt = store.applyEvent({
+	return store.applyEvent({
 		rowid: row,
 		timeline_rowid: row,
 		room_id: "!room:example.com",
@@ -51,7 +51,12 @@ function add(id: EventID, overrides: Partial<RawDBEvent> = {}): MemDBEvent {
 		unread_type: UnreadType.None,
 		...overrides,
 	})
-	store.timeline.push({ timeline_rowid: row, event_rowid: row })
+}
+
+// Adds an event to the end of the room timeline
+function add(id: EventID, overrides: Partial<RawDBEvent> = {}): MemDBEvent {
+	const evt = addUnloaded(id, overrides)
+	store.timeline.push({ timeline_rowid: evt.timeline_rowid, event_rowid: evt.rowid })
 	store.notifyTimelineSubscribers()
 	return evt
 }
@@ -64,6 +69,29 @@ const addReply = (id: EventID, root: EventID, overrides: Partial<RawDBEvent> = {
 })
 
 const mine = { sender: ME } as const
+
+// Events that act on another event. Each adds one of them, pointing at the given target.
+const activity: [string, (target: EventID) => MemDBEvent][] = [
+	["an edit", target => add("$edit", {
+		content: { msgtype: "m.text", body: "new", "m.relates_to": { rel_type: "m.replace", event_id: target }},
+		relation_type: "m.replace",
+		relates_to: target,
+	})],
+	["a reaction", target => add("$reaction", {
+		type: "m.reaction",
+		content: { "m.relates_to": { rel_type: "m.annotation", event_id: target, key: "+" }},
+		relation_type: "m.annotation",
+		relates_to: target,
+	})],
+	["a removed reaction", target => add("$removed", {
+		type: "m.reaction",
+		content: {},
+		redacted_by: "$redaction",
+		relation_type: "m.annotation",
+		relates_to: target,
+	})],
+	["a redaction", target => add("$redaction", { type: "m.room.redaction", content: { redacts: target }})],
+]
 
 describe("findReplyTarget in the main composer", () => {
 	test("starts at the newest message outside threads", () => {
@@ -114,6 +142,39 @@ describe("findReplyTarget in the main composer", () => {
 	test("has no target in an empty room", () => {
 		expect(findReplyTarget(store, null, -1)).toBeNull()
 	})
+
+	test.each(activity)("never picks %s, also when it is the newest event", (_, addActivity) => {
+		const a = add("$a")
+		const b = add("$b")
+		addActivity("$a")
+		expect(findReplyTarget(store, null, -1)?.event_id).toBe("$b")
+		expect(findReplyTarget(store, a, 1)?.event_id).toBe("$b")
+		expect(findReplyTarget(store, b, 1)).toBeNull()
+	})
+
+	test.each(activity)("steps over %s of a thread reply between two messages", (_, addActivity) => {
+		const a = add("$a")
+		addReply("$r1", "$a")
+		addActivity("$r1")
+		const b = add("$b")
+		expect(findReplyTarget(store, b, -1)?.event_id).toBe("$a")
+		expect(findReplyTarget(store, a, 1)?.event_id).toBe("$b")
+	})
+
+	test("keeps a message that is not loaded on next", () => {
+		const old = addUnloaded("$old")
+		add("$a")
+		add("$b")
+		expect(findReplyTarget(store, old, 1)?.event_id).toBe("$old")
+	})
+
+	test("picks the newest message outside threads on previous from a message that is not loaded", () => {
+		const old = addUnloaded("$old")
+		add("$a")
+		add("$b")
+		addReply("$r1", "$a")
+		expect(findReplyTarget(store, old, -1)?.event_id).toBe("$b")
+	})
 })
 
 describe("findReplyTarget in a thread composer", () => {
@@ -159,6 +220,29 @@ describe("findReplyTarget in a thread composer", () => {
 	test("has no target for a thread without loaded messages", () => {
 		makeThread()
 		expect(findReplyTarget(store, null, -1, "$empty")).toBeNull()
+	})
+
+	test.each(activity)("never picks %s, also when it is the newest event", (_, addActivity) => {
+		add("$root")
+		const reply = addReply("$r1", "$root")
+		addActivity("$r1")
+		expect(findReplyTarget(store, null, -1, "$root")?.event_id).toBe("$r1")
+		expect(findReplyTarget(store, reply, 1, "$root")).toBeNull()
+	})
+
+	test("keeps a message that is not loaded on next", () => {
+		const old = addUnloaded("$old", { relation_type: "m.thread", relates_to: "$root" })
+		add("$root")
+		addReply("$r1", "$root")
+		expect(findReplyTarget(store, old, 1, "$root")?.event_id).toBe("$old")
+	})
+
+	test("picks the newest message of the thread on previous from a message that is not loaded", () => {
+		const old = addUnloaded("$old", { relation_type: "m.thread", relates_to: "$root" })
+		add("$root")
+		addReply("$r1", "$root")
+		add("$plain")
+		expect(findReplyTarget(store, old, -1, "$root")?.event_id).toBe("$r1")
 	})
 })
 
@@ -206,6 +290,21 @@ describe("findEditTarget", () => {
 		expect(findEditTarget(store, first, -1, "$root")?.event_id).toBe("$root")
 		expect(findEditTarget(store, root, 1, "$root")?.event_id).toBe("$r1")
 		expect(findEditTarget(store, second, 1, "$root")).toBeNull()
+	})
+
+	test("keeps an own message that is not loaded on next", () => {
+		const old = addUnloaded("$old", mine)
+		add("$a", mine)
+		expect(findEditTarget(store, old, 1)?.event_id).toBe("$old")
+	})
+
+	test("picks the newest own message in scope on previous from a message that is not loaded", () => {
+		const old = addUnloaded("$old", mine)
+		add("$a", mine)
+		add("$their")
+		addReply("$r1", "$a", mine)
+		expect(findEditTarget(store, old, -1)?.event_id).toBe("$a")
+		expect(findEditTarget(store, old, -1, "$a")?.event_id).toBe("$r1")
 	})
 
 	test("has no target when no own message is in scope", () => {

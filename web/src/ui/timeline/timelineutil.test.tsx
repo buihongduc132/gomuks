@@ -258,4 +258,211 @@ describe("renderTimelineList with threads", () => {
 				.toEqual(["event $root", "event $r1", "event $r2"])
 		},
 	)
+
+	describe("activity in threads", () => {
+		const shown = prefs({ show_hidden_events: true })
+
+		const edit = (id: EventID, target: EventID) => msg(id, {
+			content: {
+				"msgtype": "m.text",
+				"body": "* new",
+				"m.new_content": { msgtype: "m.text", body: "new" },
+				"m.relates_to": { rel_type: "m.replace", event_id: target },
+			},
+			relation_type: "m.replace",
+			relates_to: target,
+		})
+
+		const reaction = (id: EventID, target: EventID, overrides: Partial<MemDBEvent> = {}) => msg(id, {
+			type: "m.reaction",
+			content: { "m.relates_to": { rel_type: "m.annotation", event_id: target, key: "+" }},
+			relation_type: "m.annotation",
+			relates_to: target,
+			...overrides,
+		})
+
+		const redaction = (id: EventID, target: EventID) =>
+			msg(id, { type: "m.room.redaction", content: { redacts: target }})
+
+		test("draws no edit, reaction or redaction of a thread reply", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				reply("$r2", "$root", { content: {}, redacted_by: "$del" }),
+				edit("$e1", "$r1"),
+				reaction("$h1", "$r1"),
+				redaction("$del", "$r2"),
+				msg("$b"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $b"])
+			expect(summaryProps("$root").thread.replies.map(evt => evt.event_id)).toEqual(["$r1"])
+		})
+
+		test("draws no activity of the replies of an unloaded root", () => {
+			const timeline = [msg("$a"), reply("$r1", "$gone"), edit("$e1", "$r1"), reaction("$h1", "$r1")]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $a", "summary $gone"])
+		})
+
+		test("draws nothing for a reaction on a thread reply that was added and removed", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				reaction("$h1", "$r1", { content: {}, redacted_by: "$del" }),
+				redaction("$del", "$h1"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root"])
+		})
+
+		test("draws no redaction of a reaction or edit of a thread reply", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				reaction("$h1", "$r1"),
+				edit("$e1", "$r1"),
+				redaction("$del1", "$h1"),
+				redaction("$del2", "$e1"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root"])
+		})
+
+		test("draws activity on drawn messages as before", () => {
+			const timeline = [
+				msg("$a"),
+				msg("$b", redacted),
+				reply("$r1", "$a"),
+				edit("$e1", "$a"),
+				reaction("$h1", "$a"),
+				redaction("$del", "$b"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual([
+				"event $a", "summary $a", "event $b", "event $e1", "event $h1", "event $del",
+			])
+		})
+
+		test("draws a removed reaction on a drawn message as before", () => {
+			const timeline = [
+				msg("$a"),
+				reaction("$h1", "$a", { content: {}, redacted_by: "$del" }),
+				redaction("$del", "$h1"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $a", "event $h1", "event $del"])
+		})
+
+		test("draws no activity on an event that is not in the list", () => {
+			const timeline = [
+				msg("$a"),
+				edit("$e1", "$missing"),
+				reaction("$h1", "$missing"),
+				redaction("$del", "$missing"),
+				msg("$b"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $a", "event $b"])
+		})
+
+		test("draws no activity on a message that the preferences hide", () => {
+			const timeline = [msg("$a", redacted), reaction("$h1", "$a"), redaction("$del", "$a")]
+			const preferences = prefs({ show_hidden_events: true, show_redacted_events: false })
+			expect(render(timeline, "timeline", preferences)).toEqual([])
+		})
+
+		test("keeps state events and hidden events without a target", () => {
+			const timeline = [
+				msg("$a"),
+				msg("$acl", { type: "m.room.server_acl", state_key: "", content: { allow: ["*"]}}),
+				msg("$state", { type: "org.example.state", state_key: "", content: {}}),
+				msg("$custom", { type: "org.example.custom", content: {}}),
+			]
+			expect(render(timeline, "timeline", shown))
+				.toEqual(["event $a", "event $acl", "event $state", "event $custom"])
+		})
+
+		test("keeps a visible message that references a thread reply", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				msg("$ref", {
+					content: {
+						"msgtype": "m.text",
+						"body": "see above",
+						"m.relates_to": { rel_type: "m.reference", event_id: "$r1" },
+					},
+					relation_type: "m.reference",
+					relates_to: "$r1",
+				}),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $ref"])
+		})
+
+		// The local echo of an event that is still sending, or that failed to send
+		const echo = (evt: MemDBEvent, sendError: string): MemDBEvent => ({
+			...evt,
+			event_id: `~${evt.event_id.slice(1)}`,
+			sender: "@me:example.com",
+			pending: true,
+			transaction_id: evt.event_id,
+			send_error: sendError,
+		})
+
+		test("draws an edit, reaction and redaction of a thread reply that failed to send", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				msg("$b"),
+				echo(edit("$e1", "$r1"), "M_FORBIDDEN: no"),
+				echo(reaction("$h1", "$r1"), "M_LIMIT_EXCEEDED: slow down"),
+				echo(redaction("$del", "$r1"), "M_FORBIDDEN: no"),
+			]
+			expect(render(timeline, "timeline", shown))
+				.toEqual(["event $root", "summary $root", "event $b", "event ~e1", "event ~h1", "event ~del"])
+		})
+
+		test("draws an activity that failed to send even if its target is not in the list", () => {
+			const timeline = [msg("$a"), echo(reaction("$h1", "$missing"), "M_FORBIDDEN: no")]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $a", "event ~h1"])
+		})
+
+		test("draws no edit, reaction or redaction of a thread reply that is still sending", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				msg("$b"),
+				echo(edit("$e1", "$r1"), "not sent"),
+				echo(reaction("$h1", "$r1"), "not sent"),
+				echo(redaction("$del", "$r1"), "not sent"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $b"])
+		})
+
+		test.each<TimelineEventViewType>(["thread", "context"])("keeps all activity in the %s view", viewType => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				edit("$e1", "$r1"),
+				reaction("$h1", "$r1"),
+				redaction("$del", "$h1"),
+				reaction("$h2", "$missing"),
+			]
+			expect(render(timeline, viewType, shown))
+				.toEqual(["event $root", "event $r1", "event $e1", "event $h1", "event $del", "event $h2"])
+		})
+
+		test("gives receipts of undrawn activity to the previous drawn message", () => {
+			const rootEvt = msg("$root")
+			const other = msg("$b")
+			const timeline = [
+				rootEvt,
+				reply("$r1", "$root"),
+				edit("$e1", "$r1"),
+				reaction("$h1", "$r1"),
+				other,
+				reaction("$h2", "$r1"),
+				redaction("$del", "$h2"),
+				edit("$e2", "$missing"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $b"])
+			expect(rootEvt.receipt_flattening).toEqual(["$r1", "$e1", "$h1"])
+			expect(other.receipt_flattening).toEqual(["$h2", "$del", "$e2"])
+			expect(eventProps("$b").receiptFlattening).toBe(other.receipt_flattening)
+		})
+	})
 })

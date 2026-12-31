@@ -20,6 +20,7 @@ import {
 	ensureString,
 	ensureStringArray,
 	ensureTypedArray,
+	getActivityTarget,
 	getDisplayname,
 	getEventThreadRoot,
 	getLegacyMSC1767Text,
@@ -27,6 +28,7 @@ import {
 	getRelatesTo,
 	getServerName,
 	getThreadRoot,
+	hasSendFailed,
 	isEventID,
 	isMXC,
 	isRoomAlias,
@@ -260,6 +262,68 @@ describe("getEventThreadRoot", () => {
 	test("returns undefined for null and undefined", () => {
 		expect(getEventThreadRoot(null)).toBeUndefined()
 		expect(getEventThreadRoot(undefined)).toBeUndefined()
+	})
+})
+
+describe("getActivityTarget", () => {
+	const event = (fields: object) => ({ type: "m.room.message", content: {}, ...fields }) as never
+	const related = (relType: string, fields: object = {}) => event({
+		content: { "m.relates_to": { rel_type: relType, event_id: "$target" }},
+		relation_type: relType,
+		relates_to: "$target",
+		...fields,
+	})
+
+	test("returns the edited event of an edit", () => {
+		expect(getActivityTarget(related("m.replace"))).toBe("$target")
+	})
+
+	test("returns the reacted event of a reaction", () => {
+		expect(getActivityTarget(related("m.annotation", { type: "m.reaction" }))).toBe("$target")
+	})
+
+	test("returns the target of a removed reaction from its database columns", () => {
+		const removed = related("m.annotation", { type: "m.reaction", content: {}, redacted_by: "$redaction" })
+		expect(getActivityTarget(removed)).toBe("$target")
+	})
+
+	test("returns content.redacts of a redaction", () => {
+		const redaction = event({ type: "m.room.redaction", content: { redacts: "$target" }})
+		expect(getActivityTarget(redaction)).toBe("$target")
+	})
+
+	test("is undefined for a plain message and a plain reply", () => {
+		expect(getActivityTarget(event({ content: { body: "hi" }}))).toBeUndefined()
+		const reply = event({ content: { "m.relates_to": { "m.in_reply_to": { event_id: "$target" }}}})
+		expect(getActivityTarget(reply)).toBeUndefined()
+	})
+
+	test("is undefined for a thread message", () => {
+		expect(getActivityTarget(related("m.thread"))).toBeUndefined()
+	})
+
+	test("is undefined for a redacted thread message with only database columns", () => {
+		expect(getActivityTarget(related("m.thread", { content: {}, redacted_by: "$redaction" }))).toBeUndefined()
+	})
+
+	test("is undefined for a message that references another event", () => {
+		expect(getActivityTarget(related("m.reference"))).toBeUndefined()
+	})
+})
+
+describe("hasSendFailed", () => {
+	const event = (sendError?: string) => ({ send_error: sendError }) as never
+
+	test("is true for an error text", () => {
+		expect(hasSendFailed(event("M_FORBIDDEN: no"))).toBe(true)
+	})
+
+	test("is false while the event is still sending", () => {
+		expect(hasSendFailed(event("not sent"))).toBe(false)
+	})
+
+	test("is false without a send error", () => {
+		expect(hasSendFailed(event(undefined))).toBe(false)
 	})
 })
 
