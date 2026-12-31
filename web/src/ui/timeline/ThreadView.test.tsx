@@ -148,6 +148,7 @@ describe("ThreadView", () => {
 		if (mounted) {
 			mounted = false
 			act(() => root.unmount())
+			root = createRoot(container)
 		}
 	}
 
@@ -291,6 +292,7 @@ describe("ThreadView", () => {
 			store.pendingThreadJump = { threadRoot: ROOT, evtID: "$r1" }
 			open()
 			close()
+			expect(store.pendingThreadJump).toBeNull()
 			await endLoad()
 			expect(store.pendingThreadJump).toBeNull()
 			expect(mocks.finishThreadJump).not.toHaveBeenCalled()
@@ -300,8 +302,32 @@ describe("ThreadView", () => {
 			open()
 			store.pendingThreadJump = { threadRoot: "$else", evtID: "$x" }
 			close()
+			expect(store.pendingThreadJump).toEqual({ threadRoot: "$else", evtID: "$x" })
 			await finishLoad([reply("$r1")])
 			expect(store.pendingThreadJump).toEqual({ threadRoot: "$else", evtID: "$x" })
+		})
+
+		test("keeps a second jump when the load of the closed view ends", async () => {
+			const jump = { threadRoot: ROOT, evtID: "$r1" as EventID }
+			store.pendingThreadJump = jump
+			open()
+			close()
+			// The user jumps again while the first load still runs
+			store.pendingThreadJump = jump
+			open()
+			await act(async () => loads[0].resolve({ events: []}))
+			await finishLoad([reply("$r1")])
+			expect(jumpCalls).toEqual([{ drawn: ["$r1"], pendingJump: jump }])
+		})
+
+		test("does not jump when reopened before the load of the closed view ends", async () => {
+			store.pendingThreadJump = { threadRoot: ROOT, evtID: "$r1" }
+			open()
+			close()
+			// The user opens the panel again, without a jump, and this load ends first
+			open()
+			await finishLoad([reply("$r1")])
+			expect(jumpCalls).toEqual([{ drawn: ["$r1"], pendingJump: null }])
 		})
 	})
 })
