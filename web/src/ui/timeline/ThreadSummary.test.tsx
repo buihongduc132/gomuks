@@ -101,12 +101,19 @@ describe("ThreadSummary", () => {
 	let roomCtx: RoomContextData
 	let threadRead: ReturnType<typeof makeThreadRead>
 	let mainScreen: { setRightPanel: ReturnType<typeof vi.fn>, currentRightPanel: null }
+	// jsdom has no scrollIntoView. Records the element, the options and how much of the peek was drawn then.
+	let scrolls: { target: Element, options: unknown, drawn: number }[]
+	const originalScrollIntoView = window.HTMLElement.prototype.scrollIntoView
 
 	beforeEach(() => {
 		(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 		localStorage.clear()
 		vi.useFakeTimers()
 		vi.setSystemTime(NOW)
+		scrolls = []
+		window.HTMLElement.prototype.scrollIntoView = function(this: HTMLElement, options?: unknown) {
+			scrolls.push({ target: this, options, drawn: this.querySelectorAll("[data-peeked]").length })
+		}
 		mocks.replyIDBody.mockReset()
 		mocks.renderTimelineList.mockReset()
 		mocks.renderTimelineList.mockImplementation((_viewType: string, list: MemDBEvent[]) =>
@@ -128,6 +135,7 @@ describe("ThreadSummary", () => {
 	afterEach(() => {
 		act(() => root.unmount())
 		container.remove()
+		window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView
 		vi.useRealTimers()
 	})
 
@@ -248,6 +256,29 @@ describe("ThreadSummary", () => {
 			expect(text()).toContain("Last reply 5 minutes ago")
 			const titles = [...container.querySelectorAll("[title]")].map(el => el.getAttribute("title"))
 			expect(titles.join("\n")).toContain(formatFullTime(newSafeDate(newest)))
+		})
+
+		test("takes the time from the newest reply which is not pending", () => {
+			const sent = NOW - 5 * MINUTE
+			render(thread([
+				reply({ timestamp: NOW - 2 * DAY }),
+				reply({ timestamp: sent }),
+				reply({
+					sender: ME, timestamp: NOW - MINUTE, pending: true, event_id: "~t5", send_error: "M_FORBIDDEN: no",
+				}),
+				reply({ sender: ME, timestamp: NOW, pending: true, event_id: "~t6", send_error: "not sent" }),
+			]))
+			expect(text()).toContain("Last reply 5 minutes ago")
+			expect(container.querySelector(".last-reply")!.getAttribute("title"))
+				.toBe(formatFullTime(newSafeDate(sent)))
+		})
+
+		test("takes the time from the last reply when all replies are pending", () => {
+			render(thread([
+				reply({ sender: ME, timestamp: NOW - 10 * MINUTE, pending: true, event_id: "~t7" }),
+				reply({ sender: ME, timestamp: NOW - 3 * MINUTE, pending: true, event_id: "~t8" }),
+			]))
+			expect(text()).toContain("Last reply 3 minutes ago")
 		})
 
 		test("refreshes the relative time while mounted", () => {
@@ -371,6 +402,46 @@ describe("ThreadSummary", () => {
 			click(collapse)
 			expect(peeked()).toEqual([])
 			expect(button("Peek inline").getAttribute("aria-expanded")).toBe("false")
+		})
+
+		test("scrolls the thread block into view after the replies are drawn", () => {
+			render(thread(replies(2)))
+			expect(scrolls).toEqual([])
+			click(button("Peek inline"))
+			expect(scrolls).toEqual([{
+				target: container.querySelector(".thread-summary"),
+				options: { block: "nearest" },
+				drawn: 2,
+			}])
+		})
+
+		test("stops following the bottom of the timeline when it opens", () => {
+			render(thread(replies(2)))
+			roomCtx.scrolledToBottom = true
+			click(button("Peek inline"))
+			expect(roomCtx.scrolledToBottom).toBe(false)
+		})
+
+		test("does not scroll or change the bottom state when a reply arrives during the peek", () => {
+			const list = replies(2)
+			render(thread(list))
+			click(button("Peek inline"))
+			scrolls = []
+			roomCtx.scrolledToBottom = true
+			render(thread([...list, reply()]))
+			expect(peeked()).toHaveLength(3)
+			expect(scrolls).toEqual([])
+			expect(roomCtx.scrolledToBottom).toBe(true)
+		})
+
+		test("does not scroll or change the bottom state when it collapses", () => {
+			render(thread(replies(2)))
+			click(button("Peek inline"))
+			scrolls = []
+			roomCtx.scrolledToBottom = true
+			click(button("Collapse"))
+			expect(scrolls).toEqual([])
+			expect(roomCtx.scrolledToBottom).toBe(true)
 		})
 
 		test("does not touch the panel", () => {
