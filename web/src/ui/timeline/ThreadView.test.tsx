@@ -178,6 +178,11 @@ describe("ThreadView", () => {
 
 	const lastThreadEventID = () => (mocks.composerCtx as RoomContextData).lastThreadEventID
 
+	// Per call: got the context of the thread view, the root, got an element.
+	// Plain values only, because printing a room context in a failure diff throws.
+	const jumpArgs = () => mocks.finishThreadJump.mock.calls.map(([ctx, threadRoot, view]) =>
+		[ctx === mocks.composerCtx, threadRoot, view instanceof window.Element])
+
 	describe("pending events", () => {
 		test("draws a sending and a failed reply of the thread after the loaded messages", async () => {
 			send("~failed", "M_FORBIDDEN")
@@ -254,9 +259,7 @@ describe("ThreadView", () => {
 			open()
 			expect(mocks.finishThreadJump).not.toHaveBeenCalled()
 			await finishLoad([reply("$r1")])
-			expect(mocks.finishThreadJump.mock.calls).toEqual([
-				[expect.objectContaining({ store }), ROOT, expect.any(window.Element)],
-			])
+			expect(jumpArgs()).toEqual([[true, ROOT, true]])
 			expect(jumpCalls).toEqual([{ drawn: ["$r1"], pendingJump: { threadRoot: ROOT, evtID: "$r1" }}])
 		})
 
@@ -264,9 +267,7 @@ describe("ThreadView", () => {
 			open()
 			expect(mocks.finishThreadJump).not.toHaveBeenCalled()
 			await failLoad()
-			expect(mocks.finishThreadJump.mock.calls).toEqual([
-				[expect.objectContaining({ store }), ROOT, expect.any(window.Element)],
-			])
+			expect(jumpArgs()).toEqual([[true, ROOT, true]])
 		})
 
 		test("does not finish a jump again after loading more history", async () => {
