@@ -226,4 +226,5 @@ Independent review (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/pla
 | RED 2 | `7cbb2ddc`..`a6b5e783`, same RED agent: 1297 pass, 2 fail (jump without a thread view); GREEN: 1299/1299 (pueue 48677) |
 | @V plan r2 | REJECTED @f3747b40, 5 gaps; all taken into this revision (reply keys: `cb74dfce`) |
 | plan review @ebaa3a56 | REVISE: 3 MUST, 2 CUT, 2 SHOULD; all 7 taken into this revision; the suite is red on that SHA (10 old jump-timer tests) until RED 3 lands |
+| @V plan r3 | APPROVED @1631d5f1 (verifier session a2382e56f00a9a79a, plan only); deploy note: on a bad deploy also revert the `chat-stack` commit |
 | live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
