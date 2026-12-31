@@ -232,11 +232,11 @@ describe("ThreadReadState", () => {
 		const count = (list: MemDBEvent[]) => state.unreadCount("$root", list, ME)
 
 		test("counts 10 unread across two pagination steps and reads the 11th", () => {
-			state.init(loadedFrom(10), 10, true)
+			state.init(loadedFrom(10), 10)
 			expect(count(loadedFrom(10))).toBe(2)
-			state.init(loadedFrom(6), 10, true)
+			state.init(loadedFrom(6), 10)
 			expect(count(loadedFrom(6))).toBe(6)
-			state.init(events(), 10, true)
+			state.init(events(), 10)
 			expect(count(events())).toBe(10)
 			expect(count([evt(1)])).toBe(0)
 			expect(count([evt(2)])).toBe(1)
@@ -258,25 +258,12 @@ describe("ThreadReadState", () => {
 			expect(count(events())).toBe(10)
 		})
 
-		test("stops when there is no more history at the first call", () => {
-			state.init(loadedFrom(10), 10, false)
-			state.init(events(), 10, true)
-			expect(count(events())).toBe(2)
-		})
-
-		test("stops when a later call has no more history", () => {
-			state.init(loadedFrom(10), 10, true)
-			state.init(loadedFrom(6), 10, false)
-			state.init(events(), 10, true)
-			expect(count(events())).toBe(6)
-		})
-
 		test("stops for good once all unread messages are counted", () => {
-			state.init(loadedFrom(10), 2, true)
+			state.init(loadedFrom(10), 2)
 			// A recount would walk past the two newest events, which no longer count as unread here
 			const changed = events().map(item =>
 				item.timeline_rowid >= 10 ? { ...item, unread_type: UnreadType.None } : item)
-			state.init(changed, 5, true)
+			state.init(changed, 5)
 			expect(count(events())).toBe(2)
 		})
 	})
