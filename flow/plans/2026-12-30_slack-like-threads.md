@@ -20,7 +20,7 @@
 |---|---|
 | MOVE → `web/src/util/reltime.ts` (from `ui/settings/EncryptionSettings.tsx`: unit constants, `pickUnit`, `roundToUnit`, `formatLastSeen`) | `export const MINUTE: number` · `export function formatTimeSince(msSince: number): string` ("5 minutes ago") |
 | EXTEND `web/src/util/datetime.ts` | `export const isSameDay = (a: Date, b: Date): boolean` (local date) |
-| EXTEND `web/src/util/validation.ts` | `export function getEventThreadRoot(evt?: MemDBEvent \| null): EventID \| undefined` — content relation, else `relation_type === "m.thread"` + `relates_to` (survives redaction) |
+| EXTEND `web/src/util/validation.ts` | `export function getEventThreadRoot(evt?: MemDBEvent \| null): EventID \| undefined` — content relation, else `relation_type === "m.thread"` + `relates_to` (survives redaction) · `export function getActivityTarget(evt: MemDBEvent): EventID \| undefined` — the event an edit, reaction or redaction applies to (`relates_to`, else `content.redacts`); undefined for every message, incl. thread messages |
 | ADD `web/src/ui/timeline/threads.ts` | `export interface CollapsedThread { root: EventID; replies: MemDBEvent[]; rootVisible: boolean }` · `export function collectThreads(entries: (MemDBEvent \| null)[], isHidden: (evt: MemDBEvent) => boolean): Map<EventID, CollapsedThread>` |
 | ADD `web/src/api/statestore/threadread.ts` | `export class ThreadReadState { init(timeline: (MemDBEvent \| null)[], unreadMessages: number, hasMoreHistory?: boolean): void; unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number; markRead(root: EventID, replies: MemDBEvent[]): void }` |
 | EXTEND `web/src/api/statestore/room.ts` | `readonly threadRead = new ThreadReadState()` on `RoomStateStore` |
@@ -47,7 +47,7 @@
 - "just now" = younger than 1 minute.
 - `ThreadSummary`: panel button calls `mainScreen.setRightPanel({ type: "thread", threadRoot })` (same call twice closes, existing behaviour). Peek renders `renderTimelineList("thread", replies, prefs)` in place. Panel open or peek open → `markRead`, badge hidden. Relative time refreshes every minute. Root not visible → quoted root (`ReplyIDBody`) above the row, with the date separator above it when the day differs from `prevEvt` or when it is the first item (same rule as a message).
 - Jump fallback: known event is a thread reply and its panel is not open → open the panel, then highlight the event inside `div.thread-view` after 500 ms (existing retry pattern); not there (older than the loaded page) or no `div.thread-view` → context modal. Every other case → context modal, as today.
-- Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root. Prev from nothing = newest in scope. No target: prev leaves the state, next clears it. Next from a message that is not in the loaded timeline keeps that message.
+- Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root; neither picks an edit, reaction or redaction (they have an activity target and are no message to answer). Prev from nothing = newest in scope. No target: prev leaves the state, next clears it. Next from a message that is not in the loaded timeline keeps that message.
 
 ## UI plan
 1. **Main focus:** the room timeline reads as a channel without thread noise [U2].
@@ -133,6 +133,7 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | page holds only edits and replies of threads | auto-pagination fills the view | D4 | live, timed |
 | reply sent from the panel is still sending or fails | shown in the panel with its error | D2 | T4d test |
 | 10 unread, only 2 loaded at first | all 10 stay unread after pagination | D9 | T4d test |
+| reply key, newest events are reactions / edits in threads | next message, never the activity (found live) | D11 | T4d test + live |
 | next-reply key with a reply target that is not loaded | target kept | D11 | T4d test |
 | thread of a thread / two threads pointing at each other | no loop, both get a row | D1 | T2 test |
 | day changes at a partial row | one date separator, correct day | D4 | T3 test |
