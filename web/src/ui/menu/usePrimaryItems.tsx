@@ -19,7 +19,7 @@ import { MemDBEvent } from "@/api/types"
 import { parseSimpleCSSUnit } from "@/util/cssparse.ts"
 import { emojiToReactionContent } from "@/util/emoji"
 import { useEventAsState } from "@/util/eventdispatcher.ts"
-import { getRelatesTo, getThreadRoot } from "@/util/validation.ts"
+import { getRelatesTo, getThreadRoot, hasSendFailed } from "@/util/validation.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import EmojiPicker from "../emojipicker/EmojiPicker.tsx"
 import { ModalCloseContext, ModalContext } from "../modal"
@@ -133,7 +133,7 @@ export const usePrimaryItems = (
 	const evtSendType = isEncrypted ? "m.room.encrypted" : evt.type === "m.sticker" ? "m.sticker" : "m.room.message"
 	const messageSendPL = pls.events?.[evtSendType] ?? pls.events_default ?? 0
 
-	const didFail = !!evt.send_error && evt.send_error !== "not sent" && !!evt.transaction_id
+	const didFail = hasSendFailed(evt) && !!evt.transaction_id
 	const canSend = !didFail && ownPL >= messageSendPL
 	const canEdit = canSend
 		&& evt.sender === client.userID
