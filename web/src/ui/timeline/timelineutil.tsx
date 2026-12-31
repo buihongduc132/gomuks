@@ -17,7 +17,7 @@ import equal from "fast-deep-equal"
 import { JSX } from "react"
 import { EventID, MemDBEvent, MemberEventContent } from "@/api/types"
 import { Preferences } from "@/api/types/preferences"
-import { getActivityTarget, getEventThreadRoot } from "@/util/validation.ts"
+import { getActivityTarget, getEventThreadRoot, hasSendFailed } from "@/util/validation.ts"
 import ThreadSummary from "./ThreadSummary.tsx"
 import TimelineEvent, { TimelineEventViewType } from "./TimelineEvent.tsx"
 import { HiddenEvent, getBodyType } from "./content"
@@ -71,6 +71,7 @@ function shouldHide(entry: MemDBEvent, prefs: Preferences): boolean {
 
 // Threads are collapsed in the main timeline, which includes edits, reactions and redactions in them.
 // An event that isn't in the list is most likely in a thread too, so its edits and such aren't drawn either.
+// The exception is activity that failed to send: its row is the only place that shows the error.
 function findHiddenEvents(
 	viewType: TimelineEventViewType, timeline: (MemDBEvent | null)[], prefs: Preferences,
 ): Set<MemDBEvent> {
@@ -83,7 +84,7 @@ function findHiddenEvents(
 			hidden.add(evt)
 		} else if (viewType === "timeline" && !getEventThreadRoot(evt)) {
 			const target = getActivityTarget(evt)
-			if (target && !drawn.has(target) && isHiddenEvent(evt)) {
+			if (target && !drawn.has(target) && isHiddenEvent(evt) && !hasSendFailed(evt)) {
 				hidden.add(evt)
 			} else {
 				drawn.add(evt.event_id)

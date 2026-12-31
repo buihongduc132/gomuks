@@ -66,7 +66,13 @@ const ThreadView = ({ threadRoot }: ThreadViewProps) => {
 			}, err => {
 				console.error("Failed to load thread history", err)
 			})
-			.finally(() => setLoading(false))
+			.finally(() => {
+				setLoading(false)
+				if (!viewRef.current && room.pendingThreadJump?.threadRoot === threadRoot) {
+					// The view was closed before the thread loaded.
+					room.pendingThreadJump = null
+				}
+			})
 		return room.subscribeThread(threadRoot, (append, overwrite) => {
 			if (append) {
 				setTimeline(currentTimeline => [...currentTimeline, ...append])

@@ -19,7 +19,7 @@ import { applyPerMessageSender, maybeRedactMemberEvent, useRoomMember } from "@/
 import type { MemDBEvent } from "@/api/types"
 import { formatFullTime, isSameDay, newSafeDate } from "@/util/datetime.ts"
 import { MINUTE, formatTimeSince } from "@/util/reltime.ts"
-import { getDisplayname } from "@/util/validation.ts"
+import { getDisplayname, hasSendFailed } from "@/util/validation.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { useRoomContext } from "../roomview/roomcontext.ts"
@@ -92,7 +92,7 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 	}, [isReading, room, root, replies])
 
 	const unreadCount = isReading ? 0 : room.threadRead.unreadCount(root, replies, client.userID)
-	const failedCount = replies.filter(evt => evt.send_error && evt.send_error !== "not sent").length
+	const failedCount = replies.filter(hasSendFailed).length
 	const replyCount = `${replies.length} ${rootVisible ? "" : "recent "}${replies.length === 1 ? "reply" : "replies"}`
 	const firstReplyDate = newSafeDate(replies[0].timestamp)
 	const needsDateSeparator = !rootVisible

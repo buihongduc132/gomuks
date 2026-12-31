@@ -47,7 +47,7 @@ const TimelineView = () => {
 	usePreferences(client.store, room) // We pass the preference object to renderTimelineList
 	const rightPanel = use(MainScreenContext).currentRightPanel
 	const openThread = rightPanel?.type === "thread" ? rightPanel.threadRoot : undefined
-	room.threadRead.init(timeline, room.meta.current.unread_messages, room.hasMoreHistory)
+	room.threadRead.init(timeline, room.meta.current.unread_messages)
 
 	// When the user scrolls the timeline manually, remember if they were at the bottom,
 	// so that we can keep them at the bottom when new events are added.
