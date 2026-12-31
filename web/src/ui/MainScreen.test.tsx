@@ -50,6 +50,11 @@ vi.mock("./roomview/RoomView.tsx", async () => {
 		const [roomCtx] = useState(() => new RoomContextData(room))
 		useEffect(() => {
 			window.activeRoomContext = roomCtx
+			return () => {
+				if (window.activeRoomContext === roomCtx) {
+					window.activeRoomContext = undefined
+				}
+			}
 		}, [roomCtx])
 		return <RoomContext value={roomCtx}>
 			{rightPanel ? <RightPanel {...rightPanel as object as { type: "members" }}/> : null}
@@ -78,6 +83,7 @@ for (const path of Object.keys(import.meta.glob("/src/icons/**/*.svg"))) {
 const { default: MainScreen } = await import("./MainScreen.tsx")
 
 const ROOM = "!room:example.com"
+const OTHER_ROOM = "!other:example.com"
 const ROOT: EventID = "$root"
 const REPLY: EventID = "$reply"
 
@@ -100,6 +106,7 @@ describe("MainScreen jump to a thread reply of the open room", () => {
 	let container: HTMLDivElement
 	let root: Root
 	let room: RoomStateStore
+	let otherRoom: RoomStateStore
 	let finishLoads: (() => void)[]
 	const originalScrollIntoView = window.HTMLElement.prototype.scrollIntoView
 
@@ -135,6 +142,9 @@ describe("MainScreen jump to a thread reply of the open room", () => {
 		// A loaded timeline, so the jump does not wait for one
 		room.timeline = [{ timeline_rowid: 1, event_rowid: 1 }]
 		clientStore.rooms.set(ROOM, room)
+		otherRoom = new RoomStateStore({ room_id: OTHER_ROOM } as never, clientStore as never)
+		otherRoom.stateLoaded = true
+		clientStore.rooms.set(OTHER_ROOM, otherRoom)
 		const client = {
 			userID: "@me:example.com",
 			store: clientStore,
@@ -197,6 +207,18 @@ describe("MainScreen jump to a thread reply of the open room", () => {
 		expect(window.mainScreenContext.currentRightPanel).toBeNull()
 		permalink()
 		await expectJumpInPanel()
+	})
+
+	test("does not jump when another room is opened before the jump runs", async () => {
+		permalink()
+		act(() => window.mainScreenContext.setActiveRoom(OTHER_ROOM))
+		await settle()
+		expect(window.activeRoomContext!.store).toBe(otherRoom)
+		expect(window.mainScreenContext.currentRightPanel).toBeNull()
+		expect(container.querySelector(".thread-view")).toBeNull()
+		expect(room.pendingThreadJump).toBeNull()
+		expect(otherRoom.pendingThreadJump).toBeNull()
+		expect(window.openNestableModal).not.toHaveBeenCalled()
 	})
 
 	test("ends with the thread panel open when it already showed the thread", async () => {

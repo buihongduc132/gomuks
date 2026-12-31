@@ -128,6 +128,8 @@ describe("ThreadSummary", () => {
 		mainScreen = { setRightPanel: vi.fn(), currentRightPanel: null }
 		window.mainScreenContext = mainScreen as unknown as MainScreenContextFields
 		container = document.createElement("div")
+		// The summary is a row of the timeline
+		container.className = "timeline-view"
 		document.body.appendChild(container)
 		root = createRoot(container)
 	})
@@ -415,17 +417,60 @@ describe("ThreadSummary", () => {
 			}])
 		})
 
-		test("stops following the bottom of the timeline when it opens", () => {
+		// jsdom has no layout. The view is 500 px high, the content grows by 100 px for each peeked reply.
+		function layoutView(contentHeight: number) {
+			Object.defineProperties(container, {
+				clientHeight: { value: 500, configurable: true },
+				scrollTop: { value: Math.max(0, contentHeight - 500), writable: true, configurable: true },
+				scrollHeight: { get: () => contentHeight + peeked().length * 100, configurable: true },
+			})
+		}
+
+		test("stops following the bottom when the peek makes the content taller than the view", () => {
 			render(thread(replies(2)))
+			layoutView(500)
 			roomCtx.scrolledToBottom = true
 			click(button("Peek inline"))
 			expect(roomCtx.scrolledToBottom).toBe(false)
+		})
+
+		test("follows the bottom again after collapsing, without a scroll event", () => {
+			render(thread(replies(2)))
+			layoutView(500)
+			roomCtx.scrolledToBottom = true
+			click(button("Peek inline"))
+			click(button("Collapse"))
+			expect(roomCtx.scrolledToBottom).toBe(true)
+		})
+
+		test("keeps following the bottom when a short room stays at the bottom with the peek open", () => {
+			render(thread(replies(2)))
+			layoutView(100)
+			roomCtx.scrolledToBottom = true
+			click(button("Peek inline"))
+			expect(peeked()).toHaveLength(2)
+			expect(roomCtx.scrolledToBottom).toBe(true)
+		})
+
+		test.each([
+			["at the bottom", 500, false],
+			["above the bottom", 900, true],
+		])("does not change the bottom state on mount with a view %s", (_name, contentHeight, before) => {
+			layoutView(contentHeight)
+			// The view is not at the top for the second case
+			container.scrollTop = 0
+			roomCtx.scrolledToBottom = before
+			render(thread(replies(2)))
+			expect(roomCtx.scrolledToBottom).toBe(before)
+			expect(scrolls).toEqual([])
 		})
 
 		test("does not scroll or change the bottom state when a reply arrives during the peek", () => {
 			const list = replies(2)
 			render(thread(list))
 			click(button("Peek inline"))
+			layoutView(900)
+			container.scrollTop = 0
 			scrolls = []
 			roomCtx.scrolledToBottom = true
 			render(thread([...list, reply()]))
@@ -434,14 +479,12 @@ describe("ThreadSummary", () => {
 			expect(roomCtx.scrolledToBottom).toBe(true)
 		})
 
-		test("does not scroll or change the bottom state when it collapses", () => {
+		test("does not scroll when it collapses", () => {
 			render(thread(replies(2)))
 			click(button("Peek inline"))
 			scrolls = []
-			roomCtx.scrolledToBottom = true
 			click(button("Collapse"))
 			expect(scrolls).toEqual([])
-			expect(roomCtx.scrolledToBottom).toBe(true)
 		})
 
 		test("does not touch the panel", () => {
