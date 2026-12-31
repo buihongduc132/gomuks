@@ -548,6 +548,19 @@ describe("subscribeThread", () => {
 		// After unsubscribe, listener should not be called
 		expect(listener).not.toHaveBeenCalled()
 	})
+
+	test("delivers a redacted thread reply as an overwrite", () => {
+		const room = new RoomStateStore(makeMeta(), makeParent())
+		const listener = vi.fn()
+		room.subscribeThread("$root:example.com", listener)
+		// A redaction removes the relation in the content, the database columns stay
+		const redacted = { content: {}, redacted_by: "$redaction:example.com", relation_type: "m.thread" } as const
+		room.applyEvent(makeEvent({ ...redacted, relates_to: "$root:example.com" }))
+		room.applyEvent(makeEvent({ ...redacted, relates_to: "$other:example.com", rowid: 2, event_id: "$2" }))
+		expect(listener.mock.calls).toEqual([
+			[undefined, expect.objectContaining({ event_id: "$evt:example.com", redacted_by: redacted.redacted_by })],
+		])
+	})
 })
 
 describe("invalidateStateCaches", () => {
