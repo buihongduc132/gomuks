@@ -94,13 +94,13 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 - [x] **T4c Receipts of undrawn events update live** [U2] — `useReadReceipts`, `flattenReceipts`. Collapsing sends far more receipts through this path; before, a reader's avatar vanished until a remount. Tests: extend `hooks.test.tsx`, `timelineutil.test.tsx`.
 - [x] **T4d**: findings of the live preview + plan review [U2] — `findHiddenEvents` in `timelineutil.tsx`, pending events in `ThreadView.tsx`, `isInThread`, late unread baseline. Tests: `timelineutil.test.tsx`, `threadread.test.ts`, `composertargets.test.ts`, `room.test.ts`, `ThreadView.test.tsx`.
 - [x] **T4e**: findings of the code review @383dbbce, reproduced on live data [U2][U3] — permalink jump in the open room, peek at the bottom, scroll position when history loads, same-sender after a thread row, time of the last reply. Tests: `scrollanchor.test.ts`, `ThreadSummary.test.tsx`, `timelineutil.test.tsx`, `TimelineEvent.test.tsx`, `MainScreen` jump.
-- [ ] **T5 Local gate + merge** [U6] — full vitest, `tsc -b --noEmit`, eslint on touched files, all in pueue `gomuks:web-test`; merge to `main`, re-run on `main`, push.
-- [ ] **T6 Back-port + deploy** [U6]
+- [x] **T5 Local gate + merge** [U6] — full vitest, `tsc -b --noEmit`, eslint on touched files, all in pueue `gomuks:web-test`; merge to `main`, re-run on `main`, push.
+- [x] **T6 Back-port + deploy** [U6]
   1. Fork branch `backport/v0.2607-slack-threads` = tag `v0.2607.0` + commit "prod patches" (the 5 patches the build script applies) + the feature: `git diff <base>..<feature> -- web/src` without tests, applied `--3way`; conflicts solved by hand; `EncryptionSettings.tsx` imports `reltime.ts` there too. Push the branch and keep it: the vendor patch names its SHAs.
   2. Gate on that tree: `tsc -b`, the feature's test files + `vitest.config.ts` + `jsdom` copied into that tree and run (not part of the patch), production `vite build`, then D1–D4, D9–D11 in abw against the live backend through a local proxy (mark-read calls blocked).
   3. Generated patch: `git diff <prod patches>..<feature commit> -- web/src` → `chat-stack/vendor-patches/gomuks-web-slack-threads.patch`; header names both SHAs and this command. EXTEND the patch list in `scripts/build-gomuks-patched.sh`, EXTEND `flow/requirements/gomuks.md`. PR → merge.
   4. `scripts/deploy-gomuks-binary.sh` from a clean `chat-stack` worktree at `origin/main`.
-- [ ] **T7 Proof** [U8] — abw on `http://100.114.135.99:48311`, checks D1–D5 and D9–D11, screenshots to the Slack thread.
+- [x] **T7 Proof** [U8] — abw on `http://100.114.135.99:48311`, checks D1–D5 and D9–D11, screenshots to the Slack thread.
 - [ ] **T8 Clean** [U7] — remove every worktree of this task (feature, RED, back-port, `chat-stack`), the temporary clone, preview files, pueue group and the merged branches.
 
 ## DoD
@@ -243,4 +243,13 @@ Independent review (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/pla
 | back-port gate | the earlier 462/462 was invalid (copy filter `test` matched `statestore`); real: 481/492, 10 of the 11 fail the same way on v0.2607.0 without the feature (missing upstream functions), 1 is a fixture without `meta` and passes with it |
 | RED 4 / GREEN 4 (T4e) | separate agent `f51dc1d5`..`940b1833`; 1412/1412 @4855f49b, tsc + eslint clean |
 | live preview 2 (back-port d3abd089, mark-read blocked, 3 rooms) | permalink jump OK with panel closed and open; peek on last row visible; follow state = real position after peek; text being read moves 0 px on history loads (only at the scroll limit up to 22 px); open peek with 87 older replies added: 0 px |
+| merge (T5) | `main` 520cf042, pushed; 1412/1412 and tsc clean on `main` |
+| back-port + patch (T6) | `backport/v0.2607-slack-threads` d3abd089; v0.2607.0 + 6 patches equals that tree (0 differences); chat-stack PR #119, #120 (own Go temp dir: the host default was on an unmounted disk and the first build failed before the swap) |
+| deploy (D7) | bhd-main2 runs `v2607-3415387a69be`, manifest names chat-stack a33450fbe288, sha256 f57e5474…; rollback target `v2607-42e3cafefb56` |
+| live D1 | 3 rooms, 500 / 1400 / 303 loaded events: 0 thread replies and 0 thread edits / reactions / redactions drawn flat; 5 / 9 / 4 threads = 5 / 9 / 4 rows; row count = panel count after full history: 25=25, 48=48, 3=3, 2=2 |
+| live D2, D3 | row opens the panel, second click closes it; peek adds exactly the replies, Collapse removes them, panel untouched |
+| live D4 | threads with an unloaded root show a row with the quoted root and "recent" wording |
+| live D5 | desktop light + dark, 390 px: no horizontal overflow, buttons 28-30 px high, 0 console errors; screenshots in the Slack thread (private chats, not in git) |
+| live D9 | avatars 1-3, last reply; "N new" goes away after a peek; injected (browser memory only) failed reply: `1 failed` in the row, message with error in the panel, not in the room |
+| live D10, D11 | jump and permalink open the panel and highlight, no dialog; 8 reply-key presses pick only drawn messages outside threads |
 | live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
