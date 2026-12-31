@@ -133,6 +133,42 @@ describe("renderTimelineList with threads", () => {
 		expect(eventProps("$b").prevEvt).toBe(first)
 	})
 
+	const afterThread = () => [...rendered.events.keys()]
+		.filter(id => eventProps(id as EventID).isAfterThread)
+
+	test("marks only the first event drawn after the row of a loaded root", () => {
+		render([msg("$a"), msg("$root"), reply("$r1", "$root"), msg("$b"), msg("$c")])
+		expect(afterThread()).toEqual(["$b"])
+	})
+
+	test("marks only the first event drawn after a partial row", () => {
+		render([msg("$a"), reply("$r1", "$gone"), msg("$b"), reply("$r2", "$gone"), msg("$c")])
+		expect(afterThread()).toEqual(["$b"])
+	})
+
+	test("marks the next drawn event when collapsed and hidden events follow the row", () => {
+		const reaction = msg("$reaction", {
+			type: "m.reaction",
+			content: { "m.relates_to": { rel_type: "m.annotation", event_id: "$r1", key: "+" }},
+			relation_type: "m.annotation",
+			relates_to: "$r1",
+		})
+		render([msg("$root"), reply("$r1", "$root"), null, reaction, reply("$r2", "$root"), msg("$b"), msg("$c")])
+		expect(afterThread()).toEqual(["$b"])
+	})
+
+	test("marks a thread root which follows the row of another thread", () => {
+		render([msg("$one"), msg("$two"), reply("$r1", "$one"), reply("$r2", "$two")])
+		expect(summaryProps("$one")).toBeTruthy()
+		expect(afterThread()).toEqual(["$two"])
+	})
+
+	test("marks nothing in the thread view", () => {
+		render([reply("$r1", "$root"), reply("$r2", "$root")], "thread")
+		expect([...rendered.events.keys()]).toEqual(["$r1", "$r2"])
+		expect(afterThread()).toEqual([])
+	})
+
 	test("hands the previous visible event past collapsed replies of a loaded root", () => {
 		const rootEvt = msg("$root")
 		render([rootEvt, reply("$r1", "$root"), reply("$r2", "$root"), msg("$a")])
