@@ -77,15 +77,7 @@ const threadReply = () => msg({
 	relates_to: "$root",
 })
 
-// The relation of an edited message is only in the original content
-const editedThreadReply = () => msg({
-	content: { msgtype: "m.text", body: "edited in thread" },
-	orig_content: { "msgtype": "m.text", "body": "in thread", "m.relates_to": threadRelation },
-	relation_type: "m.thread",
-	relates_to: "$root",
-})
-
-describe("TimelineEvent after a thread reply", () => {
+describe("TimelineEvent after a thread row", () => {
 	let container: HTMLDivElement
 	let root: Root
 	let roomCtx: RoomContextData
@@ -109,14 +101,14 @@ describe("TimelineEvent after a thread reply", () => {
 		container.remove()
 	})
 
-	function render(evt: MemDBEvent, prevEvt: MemDBEvent, viewType: TimelineEventViewType) {
+	function render(evt: MemDBEvent, prevEvt: MemDBEvent, viewType: TimelineEventViewType, isAfterThread?: boolean) {
 		const client = { userID: "@me:example.com", requestMemberEvent: vi.fn(), requestEvent: vi.fn() }
 		const mainScreen = { clickRightPanelOpener: vi.fn() } as unknown as MainScreenContextFields
 		act(() => root.render(
 			<ClientContext value={client as never}>
 				<MainScreenContext value={mainScreen}>
 					<RoomContext value={roomCtx}>
-						{createElement(TimelineEvent, { evt, prevEvt, viewType, disableMenu: true })}
+						{createElement(TimelineEvent, { evt, prevEvt, viewType, disableMenu: true, isAfterThread })}
 					</RoomContext>
 				</MainScreenContext>
 			</ClientContext>,
@@ -126,22 +118,36 @@ describe("TimelineEvent after a thread reply", () => {
 	const hasAvatar = () => container.querySelector("img.avatar") !== null
 	const hasSenderName = () => container.textContent!.includes("alice")
 
+	// The row of a loaded root leaves the root as the previous event, a partial row the first reply
 	test.each([
-		["a thread reply", threadReply],
-		["an edited thread reply", editedThreadReply],
-	])("shows avatar and sender in the timeline after %s of the same sender", (_name, makePrev) => {
+		["the root of the row", () => msg()],
+		["the first reply of a partial row", threadReply],
+	])("shows avatar and sender after a thread row when the previous event is %s", (_name, makePrev) => {
 		const prev = makePrev()
-		render(msg(), prev, "timeline")
+		render(msg(), prev, "timeline", true)
 		expect(hasAvatar()).toBe(true)
 		expect(hasSenderName()).toBe(true)
 	})
 
-	test("merges in the timeline after a plain message of the same sender", () => {
-		const prev = msg()
+	test.each([
+		["a plain message", () => msg()],
+		["a thread reply", threadReply],
+	])("merges without a thread row before it after %s of the same sender", (_name, makePrev) => {
+		const prev = makePrev()
 		render(msg(), prev, "timeline")
 		expect(container.textContent).toContain("message")
 		expect(hasAvatar()).toBe(false)
 		expect(hasSenderName()).toBe(false)
+	})
+
+	test("stops merging when a thread row appears above it", () => {
+		const prev = msg()
+		const evt = msg()
+		render(evt, prev, "timeline")
+		expect(hasAvatar()).toBe(false)
+		render(evt, prev, "timeline", true)
+		expect(hasAvatar()).toBe(true)
+		expect(hasSenderName()).toBe(true)
 	})
 
 	test("still merges two replies in the thread view", () => {
