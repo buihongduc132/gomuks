@@ -17,8 +17,8 @@ import {
 	SyncRoom,
 	UnreadType,
 } from "../types"
-import { RoomStateStore } from "./room.ts"
 import type { StateStore } from "./main.ts"
+import { RoomStateStore } from "./room.ts"
 
 // The room preference cache persists to localStorage — reset between tests.
 beforeEach(() => {
@@ -120,14 +120,14 @@ describe("applyEvent", () => {
 
 	test("applies edit to target when target has last_edit_rowid", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
-		const original = makeEvent({ rowid: 1, content: { body: "original" } })
+		const original = makeEvent({ rowid: 1, content: { body: "original" }})
 		room.applyEvent(original)
 		const edit = makeEvent({
 			rowid: 2,
 			event_id: "$edit:example.com",
 			relation_type: "m.replace",
 			relates_to: "$evt:example.com",
-			content: { "m.new_content": { body: "edited" } },
+			content: { "m.new_content": { body: "edited" }},
 		})
 		// Edit alone does not retroactively modify the target (target.last_edit_rowid not yet set)
 		room.applyEvent(edit)
@@ -157,7 +157,7 @@ describe("applyEvent", () => {
 			event_id: "$edit:example.com",
 			relation_type: "m.replace",
 			relates_to: "$evt:example.com",
-			content: { "m.new_content": { body: "edited via replace" } },
+			content: { "m.new_content": { body: "edited via replace" }},
 		})
 		room.applyEvent(edit)
 		const memEvt = room.eventsByRowID.get(1)!
@@ -213,7 +213,7 @@ describe("applySync", () => {
 		room.applySync(
 			{
 				events: [stateEvt],
-				state: { "m.room.name": { "": 10 } },
+				state: { "m.room.name": { "": 10 }},
 			} as SyncRoom,
 			false,
 		)
@@ -232,7 +232,7 @@ describe("applySync", () => {
 	test("timeline appended when not reset", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.timeline = [{ timeline_rowid: 1, event_rowid: 1 }]
-		room.applySync({ timeline: [{ timeline_rowid: 2, event_rowid: 2 }] } as SyncRoom, false)
+		room.applySync({ timeline: [{ timeline_rowid: 2, event_rowid: 2 }]} as SyncRoom, false)
 		expect(room.timeline.length).toBe(2)
 	})
 
@@ -245,7 +245,7 @@ describe("applySync", () => {
 						user_id: USER,
 						room_id: "!room:example.com",
 						type: "m.tag",
-						content: { tags: { "m.favourite": {} } },
+						content: { tags: { "m.favourite": {}}},
 					},
 				},
 			} as SyncRoom,
@@ -273,8 +273,10 @@ describe("applyFullState", () => {
 	test("applies full state and sets stateLoaded", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		const state = [
-			makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" } }),
-			makeEvent({ rowid: 2, type: "m.room.member", state_key: "@user:example.com", content: { membership: "join" } }),
+			makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" }}),
+			makeEvent({
+				rowid: 2, type: "m.room.member", state_key: "@user:example.com", content: { membership: "join" },
+			}),
 		]
 		room.applyFullState(state, false)
 		expect(room.stateLoaded).toBe(true)
@@ -287,7 +289,7 @@ describe("applyFullState", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.state.set("m.room.member", new Map([["@old:example.com", 99]]))
 		const state = [
-			makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" } }),
+			makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" }}),
 		]
 		room.applyFullState(state, true)
 		expect(room.state.get("m.room.member")?.get("@old:example.com")).toBe(99)
@@ -319,7 +321,7 @@ describe("applyState", () => {
 describe("getStateEvent", () => {
 	test("returns state event by type and state_key", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
-		const evt = makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" } })
+		const evt = makeEvent({ rowid: 1, type: "m.room.name", state_key: "", content: { name: "Test" }})
 		room.applyState(evt)
 		expect(room.getStateEvent("m.room.name", "")).toBeDefined()
 		expect(room.getStateEvent("m.room.name", "")!.content.name).toBe("Test")
@@ -356,7 +358,7 @@ describe("getMembers", () => {
 		}))
 		room.applyState(makeEvent({
 			rowid: 3, type: "m.room.power_levels", state_key: "",
-			content: { users: { "@admin:example.com": 100 } },
+			content: { users: { "@admin:example.com": 100 }},
 		}))
 		const members = room.getMembers()
 		expect(members.length).toBe(2)
@@ -388,7 +390,7 @@ describe("getViaServers", () => {
 		}))
 		room.applyState(makeEvent({
 			rowid: 2, type: "m.room.power_levels", state_key: "",
-			content: { users: { "@admin:other.com": 100 } },
+			content: { users: { "@admin:other.com": 100 }},
 		}))
 		const vias = room.getViaServers()
 		expect(vias).toContain("other.com")
@@ -405,7 +407,7 @@ describe("getPinnedEvents", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.applyState(makeEvent({
 			rowid: 1, type: "m.room.pinned_events", state_key: "",
-			content: { pinned: ["$evt1:example.com", "$evt2:example.com"] },
+			content: { pinned: ["$evt1:example.com", "$evt2:example.com"]},
 		}))
 		expect(room.getPinnedEvents()).toEqual(["$evt1:example.com", "$evt2:example.com"])
 	})
@@ -414,7 +416,7 @@ describe("getPinnedEvents", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.applyState(makeEvent({
 			rowid: 1, type: "m.room.pinned_events", state_key: "",
-			content: { pinned: ["$evt1:example.com", 123, null] },
+			content: { pinned: ["$evt1:example.com", 123, null]},
 		}))
 		expect(room.getPinnedEvents()).toEqual(["$evt1:example.com"])
 	})
@@ -437,7 +439,9 @@ describe("applyReceipts", () => {
 	test("skips receipts for unknown events", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.applyReceipts(
-			[{ user_id: "@other:example.com", receipt_type: "m.read", event_id: "$unknown:example.com", timestamp: 1000 }],
+			[{
+				user_id: "@other:example.com", receipt_type: "m.read", event_id: "$unknown:example.com", timestamp: 1000
+			}],
 			"$unknown:example.com",
 			false,
 		)
@@ -521,7 +525,7 @@ describe("doGarbageCollection", () => {
 		const room = new RoomStateStore(makeMeta({ preview_event_rowid: 1 }), makeParent())
 		room.applyEvent(makeEvent({ rowid: 1, sender: "@sender:example.com" }))
 		room.applyEvent(makeEvent({ rowid: 2, type: "m.room.member", state_key: "@other:example.com" }))
-		const [deletedEvents, deletedState] = room.doGarbageCollection()
+		const [deletedEvents] = room.doGarbageCollection()
 		expect(deletedEvents).toBe(1)
 		expect(room.eventsByRowID.has(1)).toBe(true)
 		expect(room.eventsByRowID.has(2)).toBe(false)
