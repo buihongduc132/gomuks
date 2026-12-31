@@ -20,6 +20,7 @@ import useFocus from "@/util/focus.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { useRoomContext } from "../roomview/roomcontext.ts"
+import { ScrollAnchors, getScrollAnchors, restoreScroll } from "./scrollanchor.ts"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./TimelineView.css"
 
@@ -40,7 +41,7 @@ const TimelineView = () => {
 	const timelineViewRef = useRef<HTMLDivElement>(null)
 	const prevOldestTimelineRow = useRef(0)
 	const oldestTimelineRow = timeline[0]?.timeline_rowid
-	const oldScrollHeight = useRef(0)
+	const scrollAnchors = useRef<ScrollAnchors>(new Map())
 	const focused = useFocus()
 	usePreferences(client.store, room) // We pass the preference object to renderTimelineList
 	const rightPanel = use(MainScreenContext).currentRightPanel
@@ -56,9 +57,9 @@ const TimelineView = () => {
 		const timelineView = timelineViewRef.current
 		roomCtx.scrolledToBottom = timelineView.scrollTop + timelineView.clientHeight + 1 >= timelineView.scrollHeight
 	}
-	// Save the scroll height prior to updating the timeline, so that we can adjust the scroll position if needed.
-	if (timelineViewRef.current) {
-		oldScrollHeight.current = timelineViewRef.current.scrollHeight
+	// Save the visible rows prior to updating the timeline, so that we can adjust the scroll position if needed.
+	if (timelineViewRef.current && !roomCtx.scrolledToBottom) {
+		scrollAnchors.current = getScrollAnchors(timelineViewRef.current)
 	}
 	useLayoutEffect(() => {
 		const bottomRef = roomCtx.timelineBottomRef
@@ -67,7 +68,7 @@ const TimelineView = () => {
 			bottomRef.current.scrollIntoView()
 		} else if (timelineViewRef.current && prevOldestTimelineRow.current > (timeline[0]?.timeline_rowid ?? 0)) {
 			// When new entries are added to the top of the timeline, scroll down to keep the same position
-			timelineViewRef.current.scrollTop += timelineViewRef.current.scrollHeight - oldScrollHeight.current
+			restoreScroll(timelineViewRef.current, scrollAnchors.current)
 		}
 		prevOldestTimelineRow.current = timeline[0]?.timeline_rowid ?? 0
 	}, [client.userID, roomCtx, timeline])
