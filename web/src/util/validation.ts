@@ -70,7 +70,11 @@ export function getEventThreadRoot(evt?: MemDBEvent | null): EventID | undefined
 
 // The event that an edit, reaction or redaction applies to. Not defined for messages, incl. thread messages.
 export function getActivityTarget(evt: MemDBEvent): EventID | undefined {
-	return getEventThreadRoot(evt) ? undefined : evt.relates_to ?? evt.content.redacts
+	const isMessage = evt.type === "m.room.message" || evt.type === "m.sticker"
+	if (getEventThreadRoot(evt) || (isMessage && evt.relation_type !== "m.replace")) {
+		return undefined
+	}
+	return evt.relates_to ?? evt.content.redacts
 }
 
 // "not sent" means that the event is still being sent.
