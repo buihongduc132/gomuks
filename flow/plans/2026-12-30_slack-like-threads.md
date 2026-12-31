@@ -33,6 +33,8 @@
 | MOVE → `web/src/ui/composer/composertargets.ts` (from the key handler of `MessageComposer.tsx`) | `findReplyTarget(room: RoomStateStore, from: MemDBEvent \| null, direction: -1 \| 1, threadRoot?: EventID): MemDBEvent \| null` · `findEditTarget(…same…)` |
 | FIX `web/src/api/statestore/hooks.ts::useReadReceipts` | signature unchanged: recomputes when `extraEvents` changes, subscribes to `receiptSubs` (was `eventSubs`) for the extra events |
 | EXTEND `web/src/ui/timeline/TimelineEvent.tsx` | prop `receiptFlattening?: EventID[]` = `evt.receipt_flattening`, so the memoized event sees a changed list |
+| ADD `web/src/ui/timeline/scrollanchor.ts` (T4e) | `export type ScrollAnchors = Map<Element, number>` · `export function getScrollAnchors(view: Element): ScrollAnchors` · `export function restoreScroll(view: Element, anchors: ScrollAnchors): void` |
+| EXTEND `web/src/ui/timeline/TimelineEvent.tsx` (T4e) | prop `isAfterThread?: boolean` replaces the "prevEvt is a thread reply" rule |
 
 ### Behaviour the signatures do not fix
 - `collectThreads`: keeps entry order; drops null, hidden and redacted replies; `rootVisible` = root is in `entries`, not hidden and not itself a thread reply; a thread with 0 kept replies is absent.
@@ -40,11 +42,14 @@
 - Activity in threads ("timeline" view only): a hidden-type event (edit, reaction, redaction) that targets another event (`relates_to`, or `content.redacts`) is drawn only when its target is drawn as a `TimelineEvent` earlier in the same list. So activity on a thread reply, on activity of a thread reply, or on an event that is not loaded is not drawn. Exception: activity that failed to send (`hasSendFailed`) is always drawn, because its row is the only place that shows the error. Activity on a drawn message and hidden events without a target (state events) are unchanged.
 - `ThreadView`: after its loaded messages it draws the room's pending events (sending or failed) of this thread that are not in its list yet; `lastThreadEventID` never becomes a pending event.
 - Redacted reply: not drawn in the main timeline, not in `replies`. Redacted root: if `show_redacted_events` draws it, the summary sits under it as usual; if the setting hides it, the thread is partial.
-- `TimelineEvent`: a message whose `prevEvt` is a thread reply in the "timeline" view never merges as `same-sender`.
+- `TimelineEvent`: a message drawn directly after a thread row (`isAfterThread`, set by `renderTimelineList`) never merges as `same-sender`.
 - `ThreadReadState.init` is called by `TimelineView` while rendering, before its effect marks the room read. The first call with a sent event keeps `unreadMessages` and the newest row N. Each call walks from the newest event and counts `unread_type & Normal` events at or below N until `unreadMessages` are counted; everything older is read, incl. events that later pagination loads. While fewer are loaded, every loaded event is unread and the next call counts again; it stops for good when all are counted. Pending events (`evt.pending`, row = 1e15 + timestamp) are ignored in every row comparison. `unreadCount` = replies not by me, newer than max(baseline, marked row, my last reply in the thread). `markRead` stores the newest reply row, never moves backwards.
 - `ThreadSummary` participants: avatars (`<img>`) of the first 3 distinct senders in reply order; a per-message profile id counts as its own sender [U3].
 - `n replies` counts every kept reply, incl. sending and failed ones. `n failed` counts `send_error` set and not `"not sent"` ("not sent" = still sending, `pkg/hicli/send.go:420`).
-- "just now" = younger than 1 minute.
+- "just now" = younger than 1 minute. The time is the one of the newest reply that is not pending; only pending replies → the last one.
+- Peek opens → the thread block scrolls into view (`scrollIntoView({ block: "nearest" })`) and `roomCtx.scrolledToBottom` becomes false (the scroll handler sets it again when the view is at the bottom).
+- History loads above: `getScrollAnchors` stores the content position (rect top + scrollTop) of every direct child of `.timeline-list` with a height that is inside the viewport. After the update `restoreScroll` adds the LARGEST position change of the children still in the DOM to `scrollTop`: rows that moved up with their thread have a smaller change, so the first row that stayed decides. No child left → no change.
+- `MainScreen.#setActiveRoom` with `openEventID` in the room that is already open: the jump runs after the panel reset is rendered (`setTimeout`), else the reset closes the panel the jump opened.
 - `ThreadSummary`: panel button calls `mainScreen.setRightPanel({ type: "thread", threadRoot })` (same call twice closes, existing behaviour). Peek renders `renderTimelineList("thread", replies, prefs)` in place. Panel open or peek open → `markRead`, badge hidden. Relative time refreshes every minute. Root not visible → quoted root (`ReplyIDBody`) above the row, with the date separator above it when the day differs from `prevEvt` or when it is the first item (same rule as a message).
 - Jump fallback: known event is a thread reply and its panel is not open → `openOffscreenEvent` stores `room.pendingThreadJump = { threadRoot, evtID }` and opens the panel. `ThreadView` starts in the loading state; when its first load ends (also when it fails) it calls `finishThreadJump(roomCtx, threadRoot, threadView)` once: the event is in the panel → scroll + highlight, no modal; not in the panel (older than the loaded page, load failed) → context modal. The pending jump is cleared; a jump for another thread is dropped. A panel closed before its load ends clears the pending jump of that thread. No timer. Every other case → context modal, as today.
 - Composer targets: main composer (no `threadRoot`) skips thread replies; the thread composer picks only that thread's messages and its root; neither picks an edit, reaction or redaction (they have an activity target and are no message to answer). Prev from nothing = newest in scope. No target: prev leaves the state, next clears it. Next from a message that is not in the loaded timeline keeps that message.
@@ -88,6 +93,7 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 - [ ] **T4b Composer targets** [U2] — `composertargets.ts` + 4 call sites in `MessageComposer.tsx` (1088 lines, must shrink). Without it the reply and edit keys select collapsed replies and the message leaves the channel. Tests: `composertargets.test.ts`.
 - [ ] **T4c Receipts of undrawn events update live** [U2] — `useReadReceipts`, `flattenReceipts`. Collapsing sends far more receipts through this path; before, a reader's avatar vanished until a remount. Tests: extend `hooks.test.tsx`, `timelineutil.test.tsx`.
 - [ ] **T4d**: findings of the live preview + plan review [U2] — `findHiddenEvents` in `timelineutil.tsx`, pending events in `ThreadView.tsx`, `isInThread`, late unread baseline. Tests: `timelineutil.test.tsx`, `threadread.test.ts`, `composertargets.test.ts`, `room.test.ts`, `ThreadView.test.tsx`.
+- [ ] **T4e**: findings of the code review @383dbbce, reproduced on live data [U2][U3] — permalink jump in the open room, peek at the bottom, scroll position when history loads, same-sender after a thread row, time of the last reply. Tests: `scrollanchor.test.ts`, `ThreadSummary.test.tsx`, `timelineutil.test.tsx`, `TimelineEvent.test.tsx`, `MainScreen` jump.
 - [ ] **T5 Local gate + merge** [U6] — full vitest, `tsc -b --noEmit`, eslint on touched files, all in pueue `gomuks:web-test`; merge to `main`, re-run on `main`, push.
 - [ ] **T6 Back-port + deploy** [U6]
   1. Fork branch `backport/v0.2607-slack-threads` = tag `v0.2607.0` + commit "prod patches" (the 5 patches the build script applies) + the feature: `git diff <base>..<feature> -- web/src` without tests, applied `--3way`; conflicts solved by hand; `EncryptionSettings.tsx` imports `reltime.ts` there too. Push the branch and keep it: the vendor patch names its SHAs.
@@ -133,6 +139,9 @@ Order: scaffold → RED (agent A) in parallel with GREEN (agent B, the orchestra
 | panel closed while a jump waits for the load | next open does not jump | D10 | T4d test |
 | reaction on a thread reply added and removed | no row | D1 | T4d test |
 | edit / reaction on a drawn message | row unchanged | D1 | T4d test |
+| permalink to a collapsed reply of the open room, panel closed / showing that thread | panel opens, reply highlighted | D10 | T4e test + live |
+| peek on the last row at the bottom of the room | replies visible, view does not jump on the next event | D3 | T4e test + live |
+| older history loads while reading | text being read stays in place (before: moved up to 588 px) | D4 | T4e test + live |
 | page holds only edits and replies of threads | auto-pagination fills the view | D4 | live, timed |
 | reply sent from the panel is still sending or fails | shown in the panel with its error | D2 | T4d test |
 | 10 unread, only 2 loaded at first | all 10 stay unread after pagination | D9 | T4d test |
@@ -227,4 +236,7 @@ Independent review (gotcha-coverage, tech-lead, cite-strip, no-dodge): `flow/pla
 | @V plan r2 | REJECTED @f3747b40, 5 gaps; all taken into this revision (reply keys: `cb74dfce`) |
 | plan review @ebaa3a56 | REVISE: 3 MUST, 2 CUT, 2 SHOULD; all 7 taken into this revision; the suite is red on that SHA (10 old jump-timer tests) until RED 3 lands |
 | @V plan r3 | APPROVED @1631d5f1 (verifier session a2382e56f00a9a79a, plan only); deploy note: on a bad deploy also revert the `chat-stack` commit |
+| RED 3 | `f0343eb5`..`f90745a7`, separate agent; 61 of them fail on `a6b5e783`; 2 jump races found and fixed (`5c19fd60`) |
+| GREEN 3 | 1368/1368 @383dbbce, tsc + eslint clean; back-port 462/462 |
+| code review @383dbbce | 1 MUST, 2 SHOULD, 4 NIT; first 5 taken as T4e. Not taken: reply keys in an old thread's composer (unchanged behaviour), cap of 50 peeked replies (changes the agreed peek) |
 | live preview 1 (back-port on the live backend, mark-read blocked) | #slack-configuration: 50 rows → 4 threads, unread badge correct; edits of thread replies still drawn → T4d |
