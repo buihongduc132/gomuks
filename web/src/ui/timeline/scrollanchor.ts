@@ -14,13 +14,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+export const isAtBottom = (view: Element) => view.scrollTop + view.clientHeight + 1 >= view.scrollHeight
+
 // Maps the rows inside the viewport to their position in it.
 export type ScrollAnchors = Map<Element, number>
 
 export function getScrollAnchors(view: Element): ScrollAnchors {
 	const { top, bottom } = view.getBoundingClientRect()
 	const anchors: ScrollAnchors = new Map()
-	for (const row of view.querySelector(".timeline-list")?.children ?? []) {
+	for (const row of view.querySelectorAll(".timeline-list > *, .thread-peek > *")) {
 		const rect = row.getBoundingClientRect()
 		if (rect.height > 0 && rect.bottom > top && rect.top < bottom) {
 			anchors.set(row, rect.top)

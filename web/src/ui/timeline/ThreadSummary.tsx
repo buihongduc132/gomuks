@@ -26,6 +26,7 @@ import { useRoomContext } from "../roomview/roomcontext.ts"
 import DateSeparator from "./DateSeparator.tsx"
 import { ReplyIDBody } from "./ReplyBody.tsx"
 import { getPerMessageProfile } from "./content"
+import { isAtBottom } from "./scrollanchor.ts"
 import type { CollapsedThread } from "./threads.ts"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./ThreadSummary.css"
@@ -85,6 +86,7 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 	const [isPeeking, setPeeking] = useState(false)
 	const peekID = useId()
 	const summaryRef = useRef<HTMLDivElement>(null)
+	const wasPeeking = useRef(false)
 	const isReading = isOpen || isPeeking
 	useEffect(() => {
 		if (isReading) {
@@ -93,10 +95,18 @@ const ThreadSummary = ({ thread: { root, replies, rootVisible }, prevEvt, isOpen
 	}, [isReading, room, root, replies])
 
 	useLayoutEffect(() => {
+		if (wasPeeking.current === isPeeking) {
+			return
+		}
+		wasPeeking.current = isPeeking
 		if (isPeeking) {
-			// The replies are added below the row, so they may be outside the view and the view isn't at the bottom.
+			// The replies are added below the row, so they may be outside the view.
 			summaryRef.current?.scrollIntoView({ block: "nearest" })
-			roomCtx.scrolledToBottom = false
+		}
+		// There's no scroll event if only the height changes.
+		const view = summaryRef.current?.closest(".timeline-view")
+		if (view) {
+			roomCtx.scrolledToBottom = isAtBottom(view)
 		}
 	}, [isPeeking, roomCtx])
 
