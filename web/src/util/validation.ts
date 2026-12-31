@@ -73,6 +73,11 @@ export function getActivityTarget(evt: MemDBEvent): EventID | undefined {
 	return getEventThreadRoot(evt) ? undefined : evt.relates_to ?? evt.content.redacts
 }
 
+// "not sent" means that the event is still being sent.
+export function hasSendFailed(evt: MemDBEvent): boolean {
+	return !!evt.send_error && evt.send_error !== "not sent"
+}
+
 export function isThread(rel: RelatesTo | undefined): boolean {
 	return !!getThreadRoot(rel)
 }

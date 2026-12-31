@@ -29,8 +29,8 @@ export class ThreadReadState {
 	readonly #readUpTo = new Map<EventID, TimelineRowID>()
 
 	// The first loaded timeline may have fewer unread messages than the room, so this is called again
-	// whenever the timeline changes, until all of them are found or there's no more history.
-	init(timeline: (MemDBEvent | null)[], unreadMessages: number, hasMoreHistory: boolean = true) {
+	// whenever the timeline changes, until all of them are found.
+	init(timeline: (MemDBEvent | null)[], unreadMessages: number) {
 		if (this.#isBaselineFinal) {
 			return
 		}
@@ -51,7 +51,7 @@ export class ThreadReadState {
 				remaining--
 			}
 		}
-		this.#isBaselineFinal = remaining <= 0 || !hasMoreHistory
+		this.#isBaselineFinal = remaining <= 0
 	}
 
 	unreadCount(root: EventID, replies: MemDBEvent[], ownUserID: UserID): number {

@@ -30,6 +30,7 @@ import {
 	getEventThreadRoot,
 	getRelatesTo,
 	getThreadRoot,
+	hasSendFailed,
 	isEventID,
 	isThread,
 } from "@/util/validation.ts"
@@ -85,7 +86,7 @@ const EventReactions = ({ reactions, onRereact }: EventReactionsProps) => {
 }
 
 const EventSendStatus = ({ evt }: { evt: MemDBEvent }) => {
-	if (evt.send_error && evt.send_error !== "not sent") {
+	if (hasSendFailed(evt)) {
 		return <div className="event-send-status error" title={evt.send_error}><ErrorIcon/></div>
 	} else if (evt.event_id.startsWith("~")) {
 		return <div title="Waiting for /send to return" className="event-send-status sending"><PendingIcon/></div>
@@ -398,7 +399,7 @@ const TimelineEvent = ({
 				<BodyType room={roomCtx.store} sender={memberEvt} event={evt}/>
 				{!isSmallBodyType && !isRedacted && <EventURLPreviews room={roomCtx.store} event={evt}/>}
 			</ContentErrorBoundary>
-			{evt.send_error && evt.send_error !== "not sent" ? <div className="event-send-error">
+			{hasSendFailed(evt) ? <div className="event-send-error">
 				{evt.send_error}
 			</div> : null}
 			{(viewType !== "edit-history" && editEventTS) ? <div
