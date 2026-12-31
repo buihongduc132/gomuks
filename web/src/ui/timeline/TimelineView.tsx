@@ -20,7 +20,7 @@ import useFocus from "@/util/focus.ts"
 import ClientContext from "../ClientContext.ts"
 import MainScreenContext from "../MainScreenContext.ts"
 import { useRoomContext } from "../roomview/roomcontext.ts"
-import { ScrollAnchors, getScrollAnchors, restoreScroll } from "./scrollanchor.ts"
+import { ScrollAnchors, getScrollAnchors, isAtBottom, restoreScroll } from "./scrollanchor.ts"
 import { renderTimelineList } from "./timelineutil.tsx"
 import "./TimelineView.css"
 
@@ -51,11 +51,9 @@ const TimelineView = () => {
 	// When the user scrolls the timeline manually, remember if they were at the bottom,
 	// so that we can keep them at the bottom when new events are added.
 	const handleScroll = () => {
-		if (!timelineViewRef.current) {
-			return
+		if (timelineViewRef.current) {
+			roomCtx.scrolledToBottom = isAtBottom(timelineViewRef.current)
 		}
-		const timelineView = timelineViewRef.current
-		roomCtx.scrolledToBottom = timelineView.scrollTop + timelineView.clientHeight + 1 >= timelineView.scrollHeight
 	}
 	// Save the visible rows prior to updating the timeline, so that we can adjust the scroll position if needed.
 	if (timelineViewRef.current && !roomCtx.scrolledToBottom) {

@@ -177,6 +177,9 @@ class ContextFields implements MainScreenContextFields {
 			if (roomCtx?.store === room) {
 				// The jump must not find the event in the old right panel, and it may open a thread in the panel.
 				setTimeout(() => {
+					if (this.client.store.activeRoomID !== room.roomID) {
+						return
+					}
 					flushSync(() => this.directSetRightPanel(null))
 					jumpToEvent(roomCtx, openEventID)
 				})
