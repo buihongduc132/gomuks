@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { beforeEach, describe, expect, test } from "vitest"
-import { getScrollAnchors, restoreScroll } from "./scrollanchor.ts"
+import { getScrollAnchors, isAtBottom, restoreScroll } from "./scrollanchor.ts"
 
 // The view covers this part of the page
 const VIEW_TOP = 100
@@ -65,6 +65,78 @@ describe("scroll anchoring", () => {
 		list.className = "timeline-list"
 		view.appendChild(list)
 		document.body.appendChild(view)
+	})
+
+	describe("isAtBottom", () => {
+		test.each([
+			[0, true],
+			[0.5, true],
+			[1, true],
+			[2, false],
+			[300, false],
+		])("with %s px left below the view is %s", (left, expected) => {
+			Object.defineProperty(view, "scrollHeight", { value: view.scrollTop + VIEW_HEIGHT + left })
+			expect(isAtBottom(view)).toBe(expected)
+		})
+
+		test("is true when the content is shorter than the view", () => {
+			view.scrollTop = 0
+			Object.defineProperty(view, "scrollHeight", { value: 100 })
+			expect(isAtBottom(view)).toBe(true)
+		})
+	})
+
+	// A thread block with an open peek, like ThreadSummary draws it
+	function peekedThread(contentTop: number, height: number) {
+		const block = row(contentTop, height)
+		block.className = "thread-summary"
+		const summaryRow = row(contentTop, 40, block)
+		const peek = row(contentTop + 40, height - 40, block)
+		peek.className = "thread-peek"
+		return { block, summaryRow, peek }
+	}
+
+	describe("open peek", () => {
+		test("stores the visible direct children of every open peek", () => {
+			const first = peekedThread(500, 700)
+			const above = row(540, 100, first.peek)
+			const read = row(1050, 100, first.peek)
+			const nested = row(1060, 20, read)
+			const empty = row(1150, 0, first.peek)
+			const second = peekedThread(1200, 700)
+			const other = row(1300, 100, second.peek)
+			const below = row(1800, 50, second.peek)
+			const anchors = getScrollAnchors(view)
+			expect(new Set(anchors.keys())).toEqual(new Set([first.block, read, second.block, other]))
+			expect(anchors.get(read)).toBe(screenTop(read))
+			for (const elem of [above, nested, empty, below, first.summaryRow, first.peek]) {
+				expect(anchors.has(elem)).toBe(false)
+			}
+		})
+
+		test.each([
+			["nothing", 0],
+			["older messages", 400],
+		])("keeps the peeked reply in place when older replies and %s above the thread are added", (_name, above) => {
+			// The block is taller than the view and starts above it
+			const { block, summaryRow, peek } = peekedThread(500, 2000)
+			const read = row(1050, 100, peek)
+			const next = row(1150, 100, peek)
+			const before = screenTop(read)
+			const anchors = getScrollAnchors(view)
+			const older = 300
+			for (const elem of [block, summaryRow, peek]) {
+				move(elem, above)
+			}
+			layout.get(block)!.height += older
+			layout.get(peek)!.height += older
+			peek.insertBefore(row(540 + above, older, peek), read)
+			move(read, above + older)
+			move(next, above + older)
+			restoreScroll(view, anchors)
+			expect(screenTop(read)).toBe(before)
+			expect(view.scrollTop).toBe(1000 + above + older)
+		})
 	})
 
 	describe("getScrollAnchors", () => {
