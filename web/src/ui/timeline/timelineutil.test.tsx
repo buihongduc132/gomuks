@@ -393,6 +393,46 @@ describe("renderTimelineList with threads", () => {
 			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $ref"])
 		})
 
+		// The local echo of an event that is still sending, or that failed to send
+		const echo = (evt: MemDBEvent, sendError: string): MemDBEvent => ({
+			...evt,
+			event_id: `~${evt.event_id.slice(1)}`,
+			sender: "@me:example.com",
+			pending: true,
+			transaction_id: evt.event_id,
+			send_error: sendError,
+		})
+
+		test("draws an edit, reaction and redaction of a thread reply that failed to send", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				msg("$b"),
+				echo(edit("$e1", "$r1"), "M_FORBIDDEN: no"),
+				echo(reaction("$h1", "$r1"), "M_LIMIT_EXCEEDED: slow down"),
+				echo(redaction("$del", "$r1"), "M_FORBIDDEN: no"),
+			]
+			expect(render(timeline, "timeline", shown))
+				.toEqual(["event $root", "summary $root", "event $b", "event ~e1", "event ~h1", "event ~del"])
+		})
+
+		test("draws an activity that failed to send even if its target is not in the list", () => {
+			const timeline = [msg("$a"), echo(reaction("$h1", "$missing"), "M_FORBIDDEN: no")]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $a", "event ~h1"])
+		})
+
+		test("draws no edit, reaction or redaction of a thread reply that is still sending", () => {
+			const timeline = [
+				msg("$root"),
+				reply("$r1", "$root"),
+				msg("$b"),
+				echo(edit("$e1", "$r1"), "not sent"),
+				echo(reaction("$h1", "$r1"), "not sent"),
+				echo(redaction("$del", "$r1"), "not sent"),
+			]
+			expect(render(timeline, "timeline", shown)).toEqual(["event $root", "summary $root", "event $b"])
+		})
+
 		test.each<TimelineEventViewType>(["thread", "context"])("keeps all activity in the %s view", viewType => {
 			const timeline = [
 				msg("$root"),
