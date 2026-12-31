@@ -440,7 +440,8 @@ describe("applyReceipts", () => {
 		const room = new RoomStateStore(makeMeta(), makeParent())
 		room.applyReceipts(
 			[{
-				user_id: "@other:example.com", receipt_type: "m.read", event_id: "$unknown:example.com", timestamp: 1000
+				user_id: "@other:example.com", receipt_type: "m.read", event_id: "$unknown:example.com",
+				timestamp: 1000,
 			}],
 			"$unknown:example.com",
 			false,
